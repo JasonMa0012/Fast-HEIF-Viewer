@@ -35,6 +35,23 @@ try {
     throw 'Expected matching stable release versions'
   }
   $zip = Get-Item "$root/out/FastHeifViewer.zip"
+  if ((Get-Item "$root/out/FastHeifViewer/FastHeifViewer.exe").VersionInfo.ProductVersion -cne $version) {
+    throw 'Executable version mismatch'
+  }
+  $archive = [IO.Compression.ZipFile]::OpenRead($zip.FullName)
+  try {
+    $names = 'FastHeifViewer.exe','plugins/Canon.dll','LICENSE','THIRD_PARTY_NOTICES.txt','使用说明.md'
+    if ($archive.Entries.Count -ne $names.Count) { throw 'Unexpected archive content' }
+    foreach ($name in $names) {
+      $entry = $archive.GetEntry("FastHeifViewer/$name")
+      $stream = $entry.Open()
+      try {
+        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) -cne (Get-FileHash -LiteralPath "$root/out/FastHeifViewer/$name").Hash) {
+          throw "Stale archive entry: $name"
+        }
+      } finally { $stream.Dispose() }
+    }
+  } finally { $archive.Dispose() }
   $hash = (Get-FileHash -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
   $payload = [ordered]@{ product='FastHeifViewer-win-x64'; version=$version; notes=$Notes; sha256=$hash; size=$zip.Length }
   $data = [Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress))

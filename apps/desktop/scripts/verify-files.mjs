@@ -313,7 +313,11 @@ try {
   console.log('PASS new subfolder, copy and _Rejected move through submenus')
 } catch (error) {
   if (view) {
-    console.error(await view.evaluate('document.querySelector(".toast")?.innerText').catch(() => null))
+    console.error(
+      await view
+        .evaluate('[...document.querySelectorAll(".toast,.pixel-error")].map(p=>p.title||p.innerText)')
+        .catch(() => null),
+    )
     await view.screenshot(path.join(out, 'ui-tests', 'files-error.png')).catch(() => {})
   }
   throw error

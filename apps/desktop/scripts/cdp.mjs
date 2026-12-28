@@ -172,7 +172,7 @@ export async function launch(exe, args = [], extraEnv = {}) {
     await command('Page.enable')
     await command('Runtime.enable')
     await until(() => evaluate('document.readyState === "complete"'))
-    return { evaluate, command, until, screenshot, close }
+    return { evaluate, command, until, screenshot, close, stopped, pid: app.pid }
   } catch (error) {
     await close()
     throw error

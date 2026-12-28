@@ -101,12 +101,26 @@ extern "C" int32_t fhv_shell_preview(const wchar_t* path, uint32_t edge,
         // Ask for the registered file-type icon without touching the file.
         *icon = 1;
         SHFILEINFOW info{};
-        if (!SHGetFileInfoW(name.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info),
-                            SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_LARGEICON) || !info.hIcon)
-            return E_FAIL;
+        SHGetFileInfoW(name.c_str(), FILE_ATTRIBUTE_NORMAL, &info, sizeof(info),
+                       SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_LARGEICON);
+        // An unknown extension can lack a registered icon, particularly on a
+        // clean Windows profile. Prefer Explorer's unassociated document icon.
+        if (!info.hIcon) {
+            SHSTOCKICONINFO stock{};
+            stock.cbSize = sizeof(stock);
+            if (SUCCEEDED(SHGetStockIconInfo(SIID_DOCNOASSOC, SHGSI_ICON | SHGSI_LARGEICON, &stock)))
+                info.hIcon = stock.hIcon;
+        }
         ComPtr<IWICBitmap> bitmap;
-        hr = wic->CreateBitmapFromHICON(info.hIcon, &bitmap);
-        DestroyIcon(info.hIcon);
+        if (info.hIcon) {
+            hr = wic->CreateBitmapFromHICON(info.hIcon, &bitmap);
+            DestroyIcon(info.hIcon);
+            if (SUCCEEDED(hr)) return copyBitmap(bitmap.Get(), *out);
+        }
+        // LoadIcon returns a shared handle. Do not destroy it.
+        HICON shared = LoadIconW(nullptr, MAKEINTRESOURCEW(32512)); // IDI_APPLICATION
+        if (!shared) return E_FAIL;
+        hr = wic->CreateBitmapFromHICON(shared, &bitmap);
         return FAILED(hr) ? hr : copyBitmap(bitmap.Get(), *out);
     } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
     catch (...) { return E_FAIL; }

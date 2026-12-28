@@ -429,7 +429,14 @@ fn shell_data_contains_the_explicit_files() {
         let actual =
             super::clipboard::read_drop(windows::Win32::UI::Shell::HDROP(medium.u.hGlobal.0));
         ReleaseStgMedium(&mut medium);
-        assert_eq!(actual.unwrap(), sources.map(|s| s.path));
+        // Shell expands 8.3 aliases (including the hosted runner's TEMP path).
+        // Compare the same ordered files even when the path spellings differ.
+        let paths = actual
+            .unwrap()
+            .into_iter()
+            .map(|p| fs::canonicalize(p).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, sources.map(|s| fs::canonicalize(s.path).unwrap()));
     }
 }
 

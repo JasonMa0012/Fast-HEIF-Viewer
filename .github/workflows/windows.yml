@@ -18,15 +18,16 @@ jobs:
         shell: pwsh
         working-directory: apps/desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v6
+        id: rust-cache
         with:
           path: |
             ~/.cargo/registry
@@ -49,6 +50,17 @@ jobs:
       - run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
       - run: npm run verify:unit
       - run: npm run tauri:build
+      - uses: actions/cache/save@v6
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/src-tauri/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Use the job's long temporary path for desktop tests
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - name: Synthetic HEIF, metadata and Windows imaging
         run: ../../tests/images.ps1 -Portable
       - run: npm run test:updates

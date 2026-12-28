@@ -8,8 +8,8 @@ $files = @('plugins/Canon.dll','LICENSE','THIRD_PARTY_NOTICES.txt','使用说明
 function Get-FhvRoutes([bool]$mainland) {
     if (!$mainland) { 'github.com' }
     'gh-proxy.com'
-    'ghfast.top'
     'ghproxy.vip'
+    'ghfast.top'
     if ($mainland) { 'github.com' }
 }
 
@@ -179,8 +179,7 @@ function Invoke-FhvUpdate {
             $keep = $false
         } catch {
             if ($_.Exception.Message -ne 'install') { throw }
-            $keep = $false
-            [IO.File]::WriteAllText([IO.Path]::Combine($root,'update-error.log'),'Update failed. Previous files restored. Close other instances and retry.')
+            [IO.File]::WriteAllText([IO.Path]::Combine($stage,'update-error.log'),'Update failed. Previous files restored. Close other instances and retry.')
         }
         'FHV_CURRENT','FHV_ACTION','FHV_PARENT','FHV_PUBLIC','FHV_MANIFEST' | ForEach-Object { [Environment]::SetEnvironmentVariable($_,$null) }
         [void][Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{FileName=$exe; WorkingDirectory=$root; UseShellExecute=$false})

@@ -5,6 +5,8 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const desktop = fileURLToPath(new URL('../', import.meta.url))
+// Only direct invocations of this script may request a disposable older client.
+const fixture = process.argv[2] === '--upgrade-fixture' ? ['--config', '{"version":"0.0.0"}'] : []
 const previous = process.env.CARGO_ENCODED_RUSTFLAGS ?? process.env.RUSTFLAGS?.split(/\s+/).join('\x1f')
 const flags = [
   previous,
@@ -14,6 +16,13 @@ const flags = [
 ].filter(Boolean)
 execFileSync(
   process.execPath,
-  [resolve(desktop, 'node_modules/@tauri-apps/cli/tauri.js'), 'build', '--no-bundle', '--', '--locked'],
+  [
+    resolve(desktop, 'node_modules/@tauri-apps/cli/tauri.js'),
+    'build',
+    '--no-bundle',
+    ...fixture,
+    '--',
+    '--locked',
+  ],
   { cwd: desktop, stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f') } },
 )
