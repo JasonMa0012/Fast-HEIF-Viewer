@@ -1,0 +1,323 @@
+// A packaged WebView2, real Shell thumbnail providers and private copies only.
+import { mkdtemp, mkdir, writeFile, copyFile, readFile, readdir, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { launch, recycleFixture, useChineseControls } from './cdp.mjs'
+import { bitmap, hif as makeHif } from '../../../tests/fixtures.mjs'
+const out = fileURLToPath(new URL('../../../out/', import.meta.url))
+const root = await mkdtemp(path.join(tmpdir(), 'fhv-files-'))
+const album = path.join(root, '测试相册')
+const dest = path.join(album, '成片')
+const file = (name) => path.join(album, name)
+const raw = process.env.FHV_TEST_CR3
+const haveRaw = !!raw
+const exe = path.join(out, 'FastHeifViewer', 'FastHeifViewer.exe')
+let view
+try {
+  await mkdir(dest, { recursive: true })
+  await writeFile(file('01.bmp'), bitmap())
+  await writeFile(file('02.HIF'), makeHif(2, true))
+  await writeFile(file('02b.HIF'), makeHif(3))
+  if (haveRaw) await copyFile(raw, file('03.CR3'))
+  await writeFile(file('04.txt'), 'plain')
+  await writeFile(file('05.unknownfhv'), 'other')
+  await writeFile(file('06'), 'no extension')
+  await writeFile(path.join(dest, '04.txt'), 'original')
+  view = await launch(exe)
+  await useChineseControls(view)
+  const { command, evaluate: e, until } = view
+  await command('Emulation.setDeviceMetricsOverride', {
+    width: 1440,
+    height: 900,
+    deviceScaleFactor: 1,
+    mobile: false,
+  })
+  const wait = (expr) =>
+    until(() => e(expr), 20000).catch((err) => {
+      throw Error('Timed out: ' + expr, { cause: err })
+    })
+  const shot = async (n) => {
+    await delay(200)
+    await view.screenshot(path.join(out, 'ui-tests', n + '.png'))
+  }
+  const el = (s) => 'document.querySelector(' + JSON.stringify(s) + ')'
+  const coords = async (s) => {
+    const selector = el(s)
+    await wait('!!' + selector)
+    return e(`(()=>{
+      const node=${selector}
+      node.scrollIntoView({block:'nearest'})
+      const {left,top,width,height}=node.getBoundingClientRect()
+      const x=left+width/2,y=top+height/2
+      if(!node.contains(document.elementFromPoint(x,y)))throw Error('Control obscured '+node.outerHTML.slice(0,140))
+      return {x,y}
+    })()`)
+  }
+  const mouse = (type, pos, button = 'left', ctrl = false) =>
+    command('Input.dispatchMouseEvent', {
+      type,
+      ...pos,
+      button,
+      clickCount: 1,
+      buttons: type === 'mouseReleased' ? 0 : button === 'left' ? 1 : 2,
+      modifiers: ctrl ? 2 : 0,
+    })
+  async function click(s, button = 'left', ctrl = false) {
+    const pt = await coords(s)
+    await mouse('mousePressed', pt, button, ctrl)
+    await mouse('mouseReleased', pt, button, ctrl)
+  }
+  const key = async (code, vk, ctrl = false) => {
+    for (const type of ['keyDown', 'keyUp'])
+      await command('Input.dispatchKeyEvent', {
+        type,
+        code,
+        key: code,
+        windowsVirtualKeyCode: vk,
+        nativeVirtualKeyCode: vk,
+        modifiers: ctrl ? 2 : 0,
+      })
+  }
+  const tile = (name) => '.tile[title="' + name + '"]'
+  const picture = tile('01.bmp'),
+    txt = tile('04.txt'),
+    other = tile('05.unknownfhv')
+  const ready =
+    'document.querySelector("main").dataset.unread==="0" && [...document.querySelectorAll(".tile .picture")].every(p=>p.dataset.state==="ready")'
+  const settled = async () => {
+    await delay(290)
+    await wait(
+      'document.querySelector("main").dataset.pending==="0" && !document.querySelector("[data-action=failures]")',
+    )
+  }
+  const refreshed = async (action) => {
+    const old = await e(el('main') + '.dataset.album')
+    await action()
+    await wait(el('main') + '.dataset.album!==' + JSON.stringify(old) + '&&' + ready)
+  }
+  await wait('!!document.querySelector(".welcome")')
+  await e('localStorage.setItem("fhv.last-path",JSON.stringify(' + JSON.stringify(album) + '))')
+  await command('Page.reload')
+  await wait('!!' + el(picture) + '&&' + ready + '&&document.querySelectorAll(".chart polyline").length===3')
+  await wait('!!document.querySelector(".tree .nav-item.active")')
+  assert.equal(await e('document.querySelectorAll(".tile").length'), haveRaw ? 7 : 6)
+  assert.equal(await e(el(other + ' canvas') + '.dataset.backend'), '4294967295')
+  assert.equal(await e('document.querySelectorAll(".location,.nav-item.action,.recent").length'), 0)
+  // CDP can dispatch a drag to the window edge but cannot hold down the OS
+  // mouse button during OLE. The real Explorer handler is covered in shell.rs.
+  await click(picture)
+  await click(tile('02.HIF'), 'left', true)
+  const pt = await coords(picture)
+  await e(`(()=>{
+    const old=window.fetch
+    window.fetch=async (url,options)=>{
+      const res=await old(url,options)
+      if(String(url).endsWith('/drag_files')) {
+        window.sentSelection=JSON.parse(options.body).ids
+        window.fetch=old
+      }
+      return res
+    }
+  })()`)
+  await mouse('mousePressed', pt)
+  await mouse('mouseMoved', { x: pt.x - 10, y: pt.y })
+  await mouse('mouseMoved', { x: 1, y: pt.y })
+  await mouse('mouseReleased', { x: 1, y: pt.y })
+  await wait('!!window.sentSelection')
+  assert.deepEqual(await e('window.sentSelection'), [0, 1])
+  console.log('PASS window edge dispatches the full selection to native drag_files')
+  async function checkRunMenu(target, imageSelected) {
+    await click(target, 'right')
+    await click('.popup [title="运行"]')
+    await wait('!!' + el('.submenu [data-action=explorer]'))
+    const plugins =
+      '.submenu [data-action=photoshop], .submenu [data-action=cameraRaw], .submenu [data-action=explorer]'
+    assert.deepEqual(
+      await e(
+        `[...document.querySelectorAll(${JSON.stringify(plugins)})].map(b=>[b.dataset.action,b.title,b.disabled])`,
+      ),
+      [
+        ['photoshop', '使用 PS 打开', !imageSelected],
+        ['cameraRaw', '使用 PS Camera Raw 打开', !imageSelected],
+        ['explorer', '使用资源管理器打开', false],
+      ],
+    )
+  }
+  // Stub native launches before interacting with the menu, even if the
+  // confirmation dialog regresses. A failed fetch can trigger Tauri's IPC fallback.
+  await e(`(()=>{
+    const old=window.fetch
+    window.runRequests=[]
+    window.fetch=async (url,options)=>{
+      const cmd=String(url).split('/').pop()
+      if(!['open_photoshop','open_camera_raw','reveal_files'].includes(cmd))return old(url,options)
+      const { ids, convertHif } = JSON.parse(options.body)
+      window.runRequests.push([cmd, ids, convertHif ?? null])
+      return Response.json(true,{headers:{'Tauri-Response':'ok'}})
+    }
+  })()`)
+  await checkRunMenu(txt, false)
+  await key('Escape', 27)
+  await wait('!document.querySelector(".popup")')
+  const hif = tile('02.HIF')
+  await click(hif)
+  await click(tile('02b.HIF'), 'left', true)
+  await checkRunMenu(hif, true)
+  assert.deepEqual(
+    await e(`[...document.querySelectorAll('.tile[aria-selected=true]')].map(t=>Number(t.dataset.index))`),
+    [1, 2],
+  )
+  await shot('run-menu')
+  await click('.submenu [data-action=cameraRaw]')
+  await wait('document.querySelector("dialog[open]")?.innerText.includes("_ACR.jxl")')
+  await key('Escape', 27)
+  await wait('!document.querySelector("dialog[open]")')
+  assert.deepEqual(await e('window.runRequests'), [])
+  for (const plugin of ['photoshop', 'cameraRaw', 'explorer']) {
+    await checkRunMenu(hif, true)
+    await click('.submenu [data-action=' + plugin + ']')
+    if (plugin === 'cameraRaw') await click('dialog .primary')
+  }
+  await wait('window.runRequests.length >= 3')
+  assert.deepEqual(await e('window.runRequests'), [
+    ['open_photoshop', [1, 2], null],
+    ['open_camera_raw', [1, 2], true],
+    ['reveal_files', [1, 2], null],
+  ])
+  console.log(
+    'PASS Run menu plugin order, multi-selection dispatch, text eligibility and Camera Raw cancellation',
+  )
+  const folder = '.tree .tree-name[title=' + JSON.stringify(dest) + ']'
+  await click(folder, 'right')
+  await click('.popup [title="添加到收藏夹"]')
+  await wait('!!document.querySelector(".favorites .tree-name")')
+  if (haveRaw) {
+    await click(tile('03.CR3'))
+    await wait('document.querySelector(".exif").innerText.includes("尺寸")')
+    assert.equal(await e(el(tile('03.CR3') + ' canvas') + '.dataset.backend'), '0')
+    await shot('mixed-raw')
+    await click('.colors [data-label=Green]')
+    await settled()
+    assert.match(await readFile(file('03.CR3.xmp'), 'utf8'), /Green/)
+    assert.deepEqual(await readFile(file('03.CR3')), await readFile(raw))
+    console.log('PASS CR3 WIC, EXIF, XMP label, original bytes unchanged')
+  }
+  await click(picture)
+  await key('Digit3', 51)
+  await settled()
+  assert.match(await readFile(file('01.bmp.xmp'), 'utf8'), /Rating(?:>|=")3/)
+  await key('KeyZ', 90, true)
+  await settled()
+  await click('.colors [data-label=Red]')
+  await settled()
+  await click('[data-group=label] [data-value=Red]')
+  await wait('document.querySelectorAll(".tile").length===1')
+  await click('[data-filter="-1"]')
+  await click(picture, 'right')
+  await click('.popup [title="旋转与翻转"]')
+  await shot('file-menu')
+  await click('.submenu [data-action=cw]')
+  await settled()
+  assert.equal(await e(el(picture) + '.clientHeight>' + el(picture) + '.clientWidth'), true)
+  await shot('rotated')
+  await key('KeyZ', 90, true)
+  await settled()
+  assert.equal(await e(el(picture) + '.clientHeight<' + el(picture) + '.clientWidth'), true)
+  await click(picture, 'right')
+  await click('.popup [title="编辑标题和说明…"]')
+  await click('.file-dialog input[type=text]')
+  await command('Input.insertText', { text: '照片标题 & 说明' })
+  await click('.file-dialog button[type=submit]')
+  await settled()
+  assert.match(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
+  await click('.exif button[title="自定义元数据显示"]')
+  await click('.field-list label:first-child')
+  await click('dialog .primary')
+  assert.doesNotMatch(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
+  assert.match(await readFile(file('01.bmp.xmp'), 'utf8'), /照片标题 &amp; 说明/)
+  assert.deepEqual(await readFile(file('01.bmp')), bitmap())
+  console.log(
+    'PASS histogram, rating, label filter, rotation and undo, caption, custom fields, original bytes unchanged',
+  )
+  async function drop(multi = false) {
+    await click(txt)
+    if (multi) await click(other, 'left', true)
+    const start = await coords(txt),
+      end = await coords('.favorites .tree-name')
+    await mouse('mousePressed', start)
+    await mouse('mouseMoved', { x: start.x - 10, y: start.y })
+    await mouse('mouseMoved', end)
+    await mouse('mouseReleased', end)
+    await wait(
+      '!!document.querySelector("[data-transfer=copy]")&&!!document.querySelector("[data-transfer=move]")',
+    )
+    assert.equal(await e('document.querySelectorAll(".file-dialog input[name=conflict]").length'), 3)
+  }
+  await drop(true)
+  await shot('transfer')
+  assert.deepEqual(await readdir(dest), ['04.txt'])
+  await click('[name=conflict][value=skip]')
+  await refreshed(() => click('[data-transfer=copy]'))
+  assert.equal(await readFile(path.join(dest, '04.txt'), 'utf8'), 'original')
+  assert.equal(await readFile(path.join(dest, '05.unknownfhv'), 'utf8'), 'other')
+  await drop()
+  await refreshed(() => click('[data-transfer=copy]'))
+  assert.equal(await readFile(path.join(dest, '04 (2).txt'), 'utf8'), 'plain')
+  await drop()
+  await click('[name=conflict][value=overwrite]')
+  await refreshed(() => click('[data-transfer=move]'))
+  assert.equal(await readFile(path.join(dest, '04.txt'), 'utf8'), 'plain')
+  assert.equal(await stat(file('04.txt')).catch(() => null), null)
+  console.log('PASS multi-file drag confirmation, skip, rename, overwrite, copy and move')
+  await click(other)
+  await key('F2', 113)
+  await click('.file-dialog input')
+  await key('KeyA', 65, true)
+  await command('Input.insertText', { text: '改名.txt' })
+  await refreshed(() => click('.file-dialog button[type=submit]'))
+  await wait('!!' + el(tile('改名.txt')))
+  await click(tile('改名.txt'))
+  await key('Delete', 46)
+  await wait('!!document.querySelector(".file-dialog")')
+  await key('Escape', 27)
+  await wait('!document.querySelector("dialog[open]")')
+  assert.equal(await readFile(file('改名.txt'), 'utf8'), 'other')
+  await key('Delete', 46)
+  await refreshed(() => click('.file-dialog button[type=submit]'))
+  assert.equal(await stat(file('改名.txt')).catch(() => null), null)
+  await refreshed(() => click('.favorites .tree-name'))
+  await command('Page.reload')
+  await delay(380)
+  await wait(el('main') + '?.dataset.root===' + JSON.stringify(dest) + '&&' + ready)
+  await wait(el('.tree .nav-item.active') + '?.dataset.folder===' + JSON.stringify(dest))
+  await click('.favorites .tree-name', 'right')
+  await click('.popup [title="取消收藏"]')
+  await wait('!document.querySelector(".favorites .tree-name")')
+  console.log('PASS rename, cancelled deletion, recycle, favorites and reopen last directory')
+  await click(txt, 'right')
+  await click('.popup [title="复制到"]')
+  await click('.submenu [title="新建子文件夹…"]')
+  await click('.file-dialog input')
+  await command('Input.insertText', { text: '备份' })
+  await click('.file-dialog button[type=submit]')
+  await refreshed(() => click('[data-transfer=copy]'))
+  assert.equal(await readFile(path.join(dest, '备份', '04.txt'), 'utf8'), 'plain')
+  await click(txt, 'right')
+  await click('.popup [title="移到 _Rejected"]')
+  await refreshed(() => click('[data-transfer=move]'))
+  assert.equal(await readFile(path.join(dest, '_Rejected', '04.txt'), 'utf8'), 'plain')
+  assert.equal(await stat(path.join(dest, '04.txt')).catch(() => null), null)
+  console.log('PASS new subfolder, copy and _Rejected move through submenus')
+} catch (error) {
+  if (view) {
+    console.error(await view.evaluate('document.querySelector(".toast")?.innerText').catch(() => null))
+    await view.screenshot(path.join(out, 'ui-tests', 'files-error.png')).catch(() => {})
+  }
+  throw error
+} finally {
+  await view?.close()
+  await recycleFixture(root)
+}

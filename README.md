@@ -1,0 +1,51 @@
+# Fast HEIF Viewer
+
+**English** · [简体中文](README.zh-CN.md) · [Download for Windows x64](https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases/latest/download/FastHeifViewer.zip) · [Releases](https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases)
+
+A portable photo browser for Windows, built for culling Canon HDR PQ HIF files. Browse a folder, compare exposures, rate a burst and send your picks to an editor. No catalog import or account is required.
+
+## Getting started
+
+1. Extract **FastHeifViewer.zip** into a writable local folder. Leave `plugins/Canon.dll` next to the application in its `plugins` subfolder.
+2. Run **FastHeifViewer.exe**. Pick a folder from the application menu or pass a folder or image path on the command line.
+3. Double-click a photo to view it full screen. Use the arrow keys to navigate, **1–5** for stars and **0** to clear a rating. Use the right panel to filter your picks.
+
+### What you need
+
+- Windows 11 x64 with Microsoft Edge WebView2 Runtime. The portable build does not require Node, Rust, Python or Visual Studio.
+- HEIF Image Extensions and a compatible HEVC decoder for HEVC-encoded HIF/HEIC files. RAW previews depend on the installed Windows Imaging Component codecs. Other files use the Explorer thumbnail or file icon.
+- For HDR output, enable HDR in Windows on a supported display with a compatible graphics driver. SDR displays use tone mapping. No proprietary codec, Adobe software or camera SDK is bundled.
+
+## Working with photos
+
+| Area | Features |
+| --- | --- |
+| Browse | Folder tree, favorites, configurable EXIF fields, thumbnails, embedded Canon previews and zoom to pixels |
+| Cull | RGB histogram, ratings, five color labels, file types, orientation and camera filters |
+| Organize | Drag to Explorer or another app. Drop on a folder inside the viewer to choose copy or move, then rename, skip or replace collisions |
+| Edit | Right-click **Run** to reveal files in Explorer, launch Photoshop or open Camera Raw. External editors are optional. HIF to Camera Raw requires a separate HIFtoACR installation and confirmation to create a JXL copy |
+| Language | Follows Windows preferences across 11 languages. Override in **Settings → General** |
+
+**Browsing is read-only.** Editing ratings, labels, descriptions or orientation saves metadata automatically. Supported JPEG and HEIF files may be updated in place. RAW files use XMP sidecars. Back up originals before bulk edits. Undo applies to supported metadata edits, not file transfers. See [metadata rules](docs/metadata.md) and the [user guide](docs/使用说明.md) in Chinese.
+
+## Updates
+
+**Settings → Updates** checks automatically at most once per day at startup. You can turn this off or check manually. Select **Download and restart** when ready. Close other instances first. The app verifies the signed manifest and the ZIP digest before it replaces its own files. It never uploads photos or EXIF to check for updates.
+
+For Windows region **China**, the viewer tries GitHub accelerators first and GitHub directly last. Elsewhere it starts with GitHub. The check uses Windows PowerShell and the system proxy. See [update routes and release signing](docs/releases.md) for network access and recovery instructions.
+
+## Development
+
+Use Node.js 24, npm, stable Rust with the x64 MSVC toolchain and Clippy, Visual Studio 2022 C++ desktop tools, Windows SDK 10.0.26100 or newer, and PowerShell 7.
+
+```powershell
+.\_Init.bat
+.\_Build_And_Run.bat
+.\_Release.bat
+```
+
+The scripts install locked dependencies and run checks, start the development app, and build the portable ZIP under `out/`, respectively. [Windows CI](.github/workflows/windows.yml) uses synthetic fixtures. Run `npm run verify` from `apps/desktop` on a Windows desktop with HEIF and HEVC support for the extended suite. [Testing](docs/testing.md) · [WIC backend](native/windows/README.md) · [Canon preview plugin](native/canon/README.md).
+
+## License
+
+[MIT](LICENSE) for this project's code. Dependencies retain their [own licenses](THIRD_PARTY_NOTICES.txt). Canon, Photoshop and Camera Raw are referenced to describe compatibility. This project is independent of Canon, Adobe and Microsoft.

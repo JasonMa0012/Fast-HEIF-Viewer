@@ -1,0 +1,58 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            apps/desktop/src-tauri/target
+          key: windows-x64-v1-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+      - name: Prepare Windows SDK, Rust and WebView2
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version
+          rustup default stable-x86_64-pc-windows-msvc
+          rustup component add clippy
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $setup
+            $sig = Get-AuthenticodeSignature $setup
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') { throw 'Untrusted WebView2 installer' }
+            $installer = Start-Process -WindowStyle Hidden -FilePath $setup -ArgumentList '/silent','/install' -Wait -PassThru
+            if ($installer.ExitCode) { throw "WebView2 installer returned $($installer.ExitCode)" }
+          }
+      - run: npm ci
+      - run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
+      - run: npm run verify:unit
+      - run: npm run tauri:build
+      - name: Synthetic HEIF, metadata and Windows imaging
+        run: ../../tests/images.ps1 -Portable
+      - run: npm run test:updates
+      - run: npm run test:languages
+      - run: npm run test:files
+      - name: Check for drift in tracked files
+        run: git diff --exit-code

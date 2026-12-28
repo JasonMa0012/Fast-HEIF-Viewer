@@ -1,0 +1,220 @@
+import { spawn, execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+
+async function unusedPort() {
+  // Let the OS pick a free loopback port. Never attach to a shared debugging session.
+  const server = createServer()
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const { port } = server.address()
+  await new Promise((resolve) => server.close(resolve))
+  return port
+}
+
+function timed(promise, timeoutMs, label) {
+  let timer
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs)
+  })
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
+}
+
+export async function launch(exe, args = [], extraEnv = {}) {
+  if (!path.isAbsolute(exe)) throw new Error('The test executable must have an absolute path')
+  const port = await unusedPort()
+  const endpoint = `http://127.0.0.1:${port}/json/list`
+  const temp = path.resolve(tmpdir())
+  const root = await mkdtemp(path.join(temp, 'fhv-ui-'))
+  const pending = new Map()
+  let app,
+    socket,
+    stopped,
+    ended,
+    closing,
+    nextId = 0,
+    output = ''
+
+  function fail(error) {
+    ended ??= error
+    for (const { reject } of pending.values()) reject(ended)
+    pending.clear()
+  }
+
+  async function until(check, timeoutMs = 15_000) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (ended) throw ended
+      const value = await timed(Promise.resolve().then(check), deadline - Date.now(), 'WebView2 check')
+      if (value) return value
+      await delay(65)
+    }
+    throw new Error(
+      `WebView2 condition timed out after ${timeoutMs}ms: ${String(check).slice(0, 250)}\n${output}`,
+    )
+  }
+
+  function command(method, params = {}) {
+    if (ended) return Promise.reject(ended)
+    const id = ++nextId
+    const request = new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject })
+      socket.send(JSON.stringify({ id, method, params }))
+    })
+    return timed(request, 30_000, method).finally(() => pending.delete(id))
+  }
+
+  async function evaluate(expression) {
+    const { result, exceptionDetails } = await command('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    })
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
+    return result.value
+  }
+
+  async function screenshot(absolutePath) {
+    if (!path.isAbsolute(absolutePath)) throw new Error('Expected an absolute screenshot path')
+    await mkdir(path.dirname(absolutePath), { recursive: true })
+    const { data } = await command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+    await writeFile(absolutePath, Buffer.from(data, 'base64'))
+  }
+
+  async function cleanup() {
+    fail(new Error('Test session closed'))
+    socket?.close()
+    if (app?.pid && app.exitCode === null && app.signalCode === null) {
+      app.kill() // only the specific child handle created below
+      await timed(stopped, 5_000, 'Viewer shutdown')
+    }
+    // The test may supply an existing FHV_DATA_DIR for a restart test. Only our
+    // generated temporary profile is owned here, never a supplied data folder.
+    if (path.dirname(root) === temp && /^fhv-ui-[a-z0-9]+$/i.test(path.basename(root))) {
+      await recycleFixture(root)
+    }
+  }
+  function close() {
+    return (closing ??= cleanup())
+  }
+
+  try {
+    app = spawn(exe, args, {
+      cwd: path.dirname(exe),
+      env: {
+        ...process.env,
+        FHV_DATA_DIR: path.join(root, 'app'),
+        ...extraEnv,
+        WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'webview'),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
+      },
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    for (const stream of [app.stdout, app.stderr]) {
+      stream.setEncoding('utf8').on('data', (chunk) => {
+        output = (output + chunk).slice(-8000)
+      })
+    }
+    stopped = new Promise((resolve) => {
+      app.once('error', (error) => {
+        fail(error)
+        resolve()
+      })
+      app.once('exit', (code, signal) => {
+        fail(new Error(`Viewer exited (${code ?? signal}).\n${output}`))
+        resolve()
+      })
+    })
+
+    const target = await until(async () => {
+      let entries
+      try {
+        const response = await fetch(endpoint, { signal: AbortSignal.timeout(1000), redirect: 'error' })
+        if (!response.ok) return false
+        entries = await response.json()
+      } catch {
+        return false
+      } // WebView2 is starting.
+      return entries.find((entry) => {
+        if (entry.type !== 'page' || !entry.webSocketDebuggerUrl) return false
+        const address = new URL(entry.webSocketDebuggerUrl)
+        if (address.protocol !== 'ws:' || address.hostname !== '127.0.0.1' || Number(address.port) !== port)
+          return false
+        return /^(?:https?:\/\/tauri\.localhost|http:\/\/127\.0\.0\.1:1432)\//.test(entry.url)
+      })
+    }, 45_000)
+    socket = new WebSocket(target.webSocketDebuggerUrl)
+    socket.addEventListener('message', ({ data }) => {
+      const message = JSON.parse(data)
+      const request = pending.get(message.id)
+      if (!request) return
+      if (message.error) request.reject(new Error(message.error.message))
+      else request.resolve(message.result)
+    })
+    socket.addEventListener('close', () => fail(new Error(`WebView2 disconnected.\n${output}`)))
+    await timed(
+      new Promise((resolve, reject) => {
+        socket.addEventListener('open', resolve, { once: true })
+        socket.addEventListener('error', () => {
+          fail(new Error(`Failed to connect to the test WebView2.\n${output}`))
+          reject(ended)
+        })
+      }),
+      5_000,
+      'WebView2 connection',
+    )
+    await command('Page.enable')
+    await command('Runtime.enable')
+    await until(() => evaluate('document.readyState === "complete"'))
+    return { evaluate, command, until, screenshot, close }
+  } catch (error) {
+    await close()
+    throw error
+  }
+}
+
+// Older functional tests use Chinese titles as locators. Restrict the override
+// to their disposable WebView profiles and leave language tests on the OS default.
+export async function useChineseControls(view) {
+  const { until, evaluate, command } = view
+  const tag = await until(() => evaluate('document.documentElement?.lang'))
+  if (tag === 'zh-CN') return
+  await evaluate('localStorage.setItem("fhv.language", JSON.stringify("zh-CN"))')
+  await command('Page.reload')
+  await until(() => evaluate('document.documentElement?.lang==="zh-CN" && !!document.querySelector("main")'))
+}
+
+export async function recycleFixture(dir) {
+  if (
+    path.dirname(dir) !== path.resolve(tmpdir()) ||
+    !/^fhv-(?:ui|accept|native|files|bench)-[a-z0-9]+$/i.test(path.basename(dir))
+  )
+    throw Error('Unexpected fixture path: ' + dir)
+  if (process.env.GITHUB_ACTIONS === 'true') return // Hosted runner discards the temporary volume.
+  // WebView2 child processes can keep their profile locked briefly after shutdown.
+  await delay(550)
+  try {
+    execFileSync(
+      'pwsh',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+      $ErrorActionPreference='Stop'
+      if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:FHV_FIXTURE)).DriveType -ne 'Fixed') {throw 'Non-local fixture'}
+      [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($env:FHV_FIXTURE,'OnlyErrorDialogs','SendToRecycleBin','ThrowException')
+    `,
+      ],
+      { windowsHide: true, env: { ...process.env, FHV_FIXTURE: dir } },
+    )
+  } catch {
+    console.warn('Could not recycle test directory, retained: ' + dir)
+  }
+}
