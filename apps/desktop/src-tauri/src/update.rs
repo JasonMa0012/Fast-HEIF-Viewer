@@ -43,6 +43,7 @@ fn helper(app: &tauri::AppHandle, action: &str) -> Result<Command, String> {
         ])
         .env("FHV_CURRENT", app.package_info().version.to_string())
         .env("FHV_PUBLIC", PUBLIC.trim())
+        .env("FHV_BUNDLED", env!("FHV_BUNDLED"))
         .env("FHV_ACTION", action)
         .env("FHV_PARENT", std::process::id().to_string())
         .stdin(Stdio::piped())

@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -31,6 +31,22 @@ export async function launch(exe, args = [], extraEnv = {}) {
   const endpoint = `http://127.0.0.1:${port}/json/list`
   const temp = path.resolve(tmpdir())
   const root = await mkdtemp(path.join(temp, 'fhv-ui-'))
+  const hosted = process.env.GITHUB_ACTIONS === 'true'
+  const browserLog = path.join(root, 'webview.log')
+  const browserArgs = [
+    '--remote-debugging-port=' + port,
+    '--remote-debugging-address=127.0.0.1',
+    ...(hosted
+      ? [
+          '--disable-gpu',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+          '--enable-logging',
+          '--log-file="' + browserLog + '"',
+        ]
+      : []),
+  ]
+  let lastProbe = 'waiting for WebView2'
   const pending = new Map()
   let app,
     socket,
@@ -111,7 +127,7 @@ export async function launch(exe, args = [], extraEnv = {}) {
         FHV_DATA_DIR: path.join(root, 'app'),
         ...extraEnv,
         WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'webview'),
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs.join(' '),
       },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -136,9 +152,12 @@ export async function launch(exe, args = [], extraEnv = {}) {
       let entries
       try {
         const response = await fetch(endpoint, { signal: AbortSignal.timeout(1000), redirect: 'error' })
+        lastProbe = 'HTTP ' + response.status
         if (!response.ok) return false
         entries = await response.json()
-      } catch {
+        lastProbe = JSON.stringify(entries.map(({ type, url }) => [type, url]))
+      } catch (e) {
+        lastProbe = String(e.cause || e)
         return false
       } // WebView2 is starting.
       return entries.find((entry) => {
@@ -174,6 +193,24 @@ export async function launch(exe, args = [], extraEnv = {}) {
     await until(() => evaluate('document.readyState === "complete"'))
     return { evaluate, command, until, screenshot, close, stopped, pid: app.pid }
   } catch (error) {
+    if (hosted) {
+      console.error('WebView2 launch diagnostics:', lastProbe)
+      const log = await readFile(browserLog, 'utf8').catch(() => '')
+      if (log) console.error(log.slice(-2400))
+      try {
+        execFileSync(
+          'pwsh',
+          [
+            '-NoProfile',
+            '-Command',
+            'Get-Process -Name FastHeifViewer,msedgewebview2 -ErrorAction SilentlyContinue | Select-Object Id,Name,MainWindowTitle,Responding,SessionId | Format-Table',
+          ],
+          { windowsHide: true, stdio: 'inherit' },
+        )
+      } catch {
+        /* Only diagnostics. */
+      }
+    }
     await close()
     throw error
   }

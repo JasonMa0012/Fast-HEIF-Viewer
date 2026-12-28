@@ -2,7 +2,7 @@
 // Start a disposable 0.0.0 client and exercise real Windows downloads and relaunch.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -19,6 +19,11 @@ let client
 try {
   await writeFile(photo, original)
   await copyFile(path.join(out, 'upgrade-fixture/FastHeifViewer.exe'), exe)
+  await mkdir(path.join(root, 'plugins'))
+  await copyFile(path.join(out, 'upgrade-fixture/Canon.dll'), path.join(root, 'plugins/Canon.dll'))
+  for (const name of ['LICENSE', 'THIRD_PARTY_NOTICES.txt', '使用说明.md']) {
+    await copyFile(path.resolve(out, '..', name.endsWith('.md') ? 'docs' : '.', name), path.join(root, name))
+  }
   client = await launch(exe, [photo])
   const { evaluate: e, until } = client
   const click = async (action) => {
@@ -58,6 +63,7 @@ try {
     '  Start-Sleep -Milliseconds 400',
     '  $p = Get-Process -Name FastHeifViewer -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:FHV_TEST_EXE -and $_.Id -ne $env:FHV_OLD_PID } | Select-Object -First 1',
     '  if ($p -and $p.MainWindowHandle -and $p.Responding) {',
+    '    Start-Sleep -Seconds 3',
     '    $version = $p.MainModule.FileVersionInfo.ProductVersion',
     '    if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000)) { throw "Test copy did not close" }',
     '    Write-Output $version',
@@ -72,6 +78,7 @@ try {
     env: { ...process.env, FHV_TEST_EXE: exe, FHV_OLD_PID: String(client.pid) },
   }).trim()
   assert.equal(restarted, version)
+  assert.ok(!(await readdir(root)).some((file) => file.startsWith('.fhv-update-')))
   assert.deepEqual(await readFile(photo), original)
   for (const name of [
     'FastHeifViewer.exe',

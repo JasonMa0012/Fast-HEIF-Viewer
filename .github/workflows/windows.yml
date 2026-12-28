@@ -4,6 +4,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  release:
+    types: [published]
 permissions:
   contents: read
 concurrency:
@@ -33,6 +35,7 @@ jobs:
             ~/.cargo/registry
             apps/desktop/src-tauri/target
           key: windows-x64-v1-${{ hashFiles('apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml') }}
+          restore-keys: windows-x64-v1-
       - name: Prepare Windows SDK, Rust and WebView2
         run: |
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version
@@ -50,6 +53,26 @@ jobs:
       - run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc
       - run: npm run verify:unit
       - run: npm run tauri:build
+        if: github.event_name != 'release'
+      - name: Build disposable old client and verify official ZIP
+        if: github.event_name == 'release'
+        run: |
+          node scripts/build.mjs --upgrade-fixture
+          if ($LASTEXITCODE) { throw 'Old client build failed' }
+          $fixture = New-Item -ItemType Directory -Path ../../out/upgrade-fixture -Force
+          Copy-Item -LiteralPath src-tauri/target/release/FastHeifViewer.exe,src-tauri/target/release/plugins/Canon.dll -Destination $fixture.FullName
+          . ./src-tauri/src/update.ps1
+          $key = Get-Content -Raw src-tauri/src/update-public.xml
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -cne ('v' + (Get-Content -Raw package.json | ConvertFrom-Json).version)) { throw 'Tag mismatch' }
+          $manifest = Get-FhvBytes 'github.com' "download/$tag/latest.json" 16384 25
+          $info = Read-FhvManifest ([Text.Encoding]::UTF8.GetString($manifest)) $key
+          if ($tag -cne ('v' + $info.version)) { throw 'Manifest mismatch' }
+          $data = Get-FhvArchive @('github.com') $info
+          $dest = New-Item -ItemType Directory -Path ../../out/FastHeifViewer
+          Expand-FhvArchive $data $dest.FullName
+          $plugins = New-Item -ItemType Directory -Path ../../out/FastHeifViewer/plugins
+          Move-Item -LiteralPath ../../out/FastHeifViewer/Canon.dll -Destination $plugins.FullName
       - uses: actions/cache/save@v6
         if: steps.rust-cache.outputs.cache-hit != 'true'
         with:
@@ -57,14 +80,19 @@ jobs:
             ~/.cargo/registry
             apps/desktop/src-tauri/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
-      - name: Use the job's long temporary path for desktop tests
+      - name: Use the Windows user profile for WebView2 and Shell tests
         run: |
-          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
-          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          $temp = Join-Path $env:LOCALAPPDATA 'Temp'
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
+          Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" | Select-Object FullName
       - name: Synthetic HEIF, metadata and Windows imaging
         run: ../../tests/images.ps1 -Portable
       - run: npm run test:updates
       - run: npm run test:languages
       - run: npm run test:files
+      - name: Upgrade via the live release channel and verify restart
+        if: github.event_name == 'release'
+        run: node scripts/verify-published.mjs
       - name: Check for drift in tracked files
         run: git diff --exit-code

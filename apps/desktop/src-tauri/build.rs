@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -54,6 +55,22 @@ fn main() {
             .unwrap();
         assert!(status.success(), "Canon DLL failed to build");
         fs::copy(out.join("Canon.dll"), plugins.join("Canon.dll")).unwrap();
+        // A portable EXE can be moved into an unrelated folder. Only replace
+        // companion files whose bytes match the original distribution.
+        let mut fingerprints = Vec::new();
+        for path in [
+            out.join("Canon.dll"),
+            PathBuf::from("../../../LICENSE"),
+            PathBuf::from("../../../THIRD_PARTY_NOTICES.txt"),
+            PathBuf::from("../../../docs/使用说明.md"),
+        ] {
+            if path.is_relative() {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+            let digest = Sha256::digest(fs::read(path).unwrap());
+            fingerprints.push(format!("{digest:x}"));
+        }
+        println!("cargo:rustc-env=FHV_BUNDLED={}", fingerprints.join(","));
     }
     tauri_build::build()
 }

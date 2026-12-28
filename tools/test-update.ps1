@@ -36,6 +36,11 @@ try {
     $blob = $ms.ToArray()
     $ms.Dispose()
     $sha = [Security.Cryptography.SHA256]::Create()
+    $original = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes('original'))).Replace('-','')
+    $env:FHV_BUNDLED = (@($original) * 4) -join ','
+    [IO.File]::WriteAllText((Join-Path $root 'LICENSE'),'unrelated')
+    Assert-Rejected { Assert-FhvTarget $root } 'readonly'
+    [IO.File]::WriteAllText((Join-Path $root 'LICENSE'),'original')
     $digest = [BitConverter]::ToString($sha.ComputeHash($blob)).Replace('-','').ToLowerInvariant()
     $sha.Dispose()
     $release = @{product='FastHeifViewer-win-x64';version='0.10.1';sha256=$digest;size=$blob.Length;notes='Test'}

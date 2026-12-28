@@ -71,16 +71,24 @@ function Read-FhvManifest([string]$text, [string]$publicKey) {
 
 function Find-FhvUpdate($routes, [version]$current, [string]$publicKey) {
     $failure = 'network'
+    $currentMirror = $false
     foreach ($route in $routes) {
+        if ($currentMirror -and $route -ne 'github.com') { continue }
         try {
             $raw = Get-FhvBytes $route 'latest/download/latest.json' 16384 7
             $text = [Text.Encoding]::UTF8.GetString($raw).Trim()
             $info = Read-FhvManifest $text $publicKey
             if ([version]$info.version -lt $current) { continue }
-            if ([version]$info.version -eq $current) { return 'null' }
+            if ([version]$info.version -eq $current) {
+                if ($route -eq 'github.com') { return 'null' }
+                # A mirror may have cached the previous release.
+                $currentMirror = $true
+                continue
+            }
             return (@{ version=$info.version; notes=$info.notes; source=$route; manifest=$text } | ConvertTo-Json -Compress)
         } catch { if ($_.Exception.Message -eq 'invalid') { $failure = 'invalid' } }
     }
+    if ($currentMirror) { return 'null' }
     throw $failure
 }
 
@@ -116,6 +124,7 @@ function Expand-FhvArchive([byte[]]$bytes, [string]$stage) {
 }
 
 function Assert-FhvTarget([string]$root) {
+    $expected = $env:FHV_BUNDLED -split ','
     foreach ($name in @('plugins') + $files) {
         $path = [IO.Path]::Combine($root,$name)
         if ([IO.File]::Exists($path) -or [IO.Directory]::Exists($path)) {
@@ -123,6 +132,13 @@ function Assert-FhvTarget([string]$root) {
             if (($attributes -band [IO.FileAttributes]::ReparsePoint) -or
                 ($name -ne 'plugins' -and ($attributes -band ([IO.FileAttributes]::Directory -bor [IO.FileAttributes]::ReadOnly)))) {
                 throw 'readonly'
+            }
+            if ($name -notin 'plugins','FastHeifViewer.exe') {
+                if ($expected.Count -ne 4 -or [IO.FileInfo]::new($path).Length -gt 96MB) { throw 'readonly' }
+                $sha = [Security.Cryptography.SHA256]::Create()
+                try { $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($path))).Replace('-','') }
+                finally { $sha.Dispose() }
+                if ($hash -ne $expected[[array]::IndexOf($files,$name)]) { throw 'readonly' }
             }
         }
     }
@@ -176,13 +192,15 @@ function Invoke-FhvUpdate {
         $keep = $true
         try {
             Install-FhvFiles $root $stage
-            $keep = $false
         } catch {
             if ($_.Exception.Message -ne 'install') { throw }
             [IO.File]::WriteAllText([IO.Path]::Combine($stage,'update-error.log'),'Update failed. Previous files restored. Close other instances and retry.')
         }
-        'FHV_CURRENT','FHV_ACTION','FHV_PARENT','FHV_PUBLIC','FHV_MANIFEST' | ForEach-Object { [Environment]::SetEnvironmentVariable($_,$null) }
-        [void][Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{FileName=$exe; WorkingDirectory=$root; UseShellExecute=$false})
+        'FHV_CURRENT','FHV_ACTION','FHV_PARENT','FHV_PUBLIC','FHV_MANIFEST','FHV_BUNDLED' | ForEach-Object { [Environment]::SetEnvironmentVariable($_,$null) }
+        $started = [Diagnostics.Process]::Start([Diagnostics.ProcessStartInfo]@{FileName=$exe; WorkingDirectory=$root; UseShellExecute=$false})
+        if ($started -and !$started.WaitForExit(2500) -and ![IO.File]::Exists([IO.Path]::Combine($stage,'update-error.log'))) {
+            $keep = $false
+        }
     } finally {
         if (!$keep) {
             foreach ($name in $files) {
