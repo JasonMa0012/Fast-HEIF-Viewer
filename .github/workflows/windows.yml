@@ -81,16 +81,21 @@ jobs:
             apps/desktop/src-tauri/target
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: Use the Windows user profile for WebView2 and Shell tests
+        id: desktop
         run: |
           $temp = Join-Path $env:LOCALAPPDATA 'Temp'
           "TEMP=$temp" >> $env:GITHUB_ENV
           "TMP=$temp" >> $env:GITHUB_ENV
+          "FHV_HOSTED_WEBVIEW2=${{ runner.environment }}" >> $env:GITHUB_ENV
           Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" | Select-Object FullName
       - name: Synthetic HEIF, metadata and Windows imaging
         run: ../../tests/images.ps1 -Portable
       - run: npm run test:updates
+        if: "!cancelled() && steps.desktop.outcome == 'success'"
       - run: npm run test:languages
+        if: "!cancelled() && steps.desktop.outcome == 'success'"
       - run: npm run test:files
+        if: "!cancelled() && steps.desktop.outcome == 'success'"
       - name: Upgrade via the live release channel and verify restart
         if: github.event_name == 'release'
         run: node scripts/verify-published.mjs

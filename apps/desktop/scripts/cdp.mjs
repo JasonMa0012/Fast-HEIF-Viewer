@@ -5,6 +5,46 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+// Elevated WebView2 hosts ignore WEBVIEW2_* environment overrides. Only the
+// disposable GitHub-hosted VM needs this per-executable test policy.
+// https://learn.microsoft.com/microsoft-edge/webview2/concepts/security
+function hostedWebView(root, args, remove = false) {
+  execFileSync(
+    'pwsh',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      String.raw`
+    $ErrorActionPreference='Stop'
+    $options = @{ UserDataFolder=$env:FHV_WEB_PROFILE; AdditionalBrowserArguments=$env:FHV_WEB_ARGS }
+    foreach ($entry in $options.GetEnumerator()) {
+      $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey('SOFTWARE\Policies\Microsoft\Edge\WebView2\' + $entry.Key)
+      try {
+        $name = 'FastHeifViewer.exe'
+        $value = $key.GetValue($name)
+        if ($env:FHV_WEB_REMOVE -eq 'true') {
+          if ($value -ceq $entry.Value) { $key.DeleteValue($name) }
+        } else {
+          if ($null -ne $value) { throw 'Existing WebView2 test override' }
+          $key.SetValue($name, $entry.Value, 'String')
+        }
+      } finally { $key.Dispose() }
+    }
+  `,
+    ],
+    {
+      windowsHide: true,
+      env: {
+        ...process.env,
+        FHV_WEB_PROFILE: path.join(root, 'webview'),
+        FHV_WEB_ARGS: args.join(' '),
+        FHV_WEB_REMOVE: String(remove),
+      },
+    },
+  )
+}
+
 async function unusedPort() {
   // Let the OS pick a free loopback port. Never attach to a shared debugging session.
   const server = createServer()
@@ -32,6 +72,7 @@ export async function launch(exe, args = [], extraEnv = {}) {
   const temp = path.resolve(tmpdir())
   const root = await mkdtemp(path.join(temp, 'fhv-ui-'))
   const hosted = process.env.GITHUB_ACTIONS === 'true'
+  const elevatedVM = hosted && process.env.FHV_HOSTED_WEBVIEW2 === 'github-hosted'
   const browserLog = path.join(root, 'webview.log')
   const browserArgs = [
     '--remote-debugging-port=' + port,
@@ -109,6 +150,7 @@ export async function launch(exe, args = [], extraEnv = {}) {
       app.kill() // only the specific child handle created below
       await timed(stopped, 5_000, 'Viewer shutdown')
     }
+    if (elevatedVM) hostedWebView(root, browserArgs, true)
     // The test may supply an existing FHV_DATA_DIR for a restart test. Only our
     // generated temporary profile is owned here, never a supplied data folder.
     if (path.dirname(root) === temp && /^fhv-ui-[a-z0-9]+$/i.test(path.basename(root))) {
@@ -120,14 +162,15 @@ export async function launch(exe, args = [], extraEnv = {}) {
   }
 
   try {
+    if (elevatedVM) hostedWebView(root, browserArgs)
     app = spawn(exe, args, {
       cwd: path.dirname(exe),
       env: {
         ...process.env,
         FHV_DATA_DIR: path.join(root, 'app'),
         ...extraEnv,
-        WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'webview'),
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs.join(' '),
+        WEBVIEW2_USER_DATA_FOLDER: elevatedVM ? undefined : path.join(root, 'webview'),
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: elevatedVM ? undefined : browserArgs.join(' '),
       },
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
