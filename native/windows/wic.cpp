@@ -284,6 +284,8 @@ HRESULT toneMap(Frame& f, FhvRequest request, FhvImage& out) {
 
 } // namespace
 
+#include "metadata.hpp"
+
 extern "C" int32_t fhv_info(const wchar_t* path, FhvInfo* out) {
     if (!out) return E_POINTER;
     *out = {};

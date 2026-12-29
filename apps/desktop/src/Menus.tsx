@@ -117,7 +117,7 @@ function entries(p: Props): Items {
   }
   const undo = { text: t('撤销元数据编辑'), icon: <Undo2 />, key: 'Ctrl Z', run: p.undo, disabled: !album }
   const importItem = {
-    text: t('写入所选元数据'),
+    text: t('导入 XMP 到源文件'),
     icon: <FilePenLine />,
     action: 'import',
     disabled: !p.canEmbed,

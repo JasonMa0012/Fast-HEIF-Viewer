@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     ffi::{c_void, OsStr},
     fs,
     os::windows::ffi::OsStrExt,
@@ -73,8 +74,10 @@ impl Drop for Image {
 type Decoder = unsafe extern "C" fn(*const u16, *const u8, u32, *const Request, *mut Image) -> i32;
 type Preview = unsafe extern "C" fn(*const u16, *const Request, *mut Image, Decoder) -> i32;
 type Probe = unsafe extern "C" fn(*const u16, *mut Info) -> i32;
+type FieldSink = unsafe extern "C" fn(*mut c_void, *const u16, usize, *const u16, usize);
 extern "C" {
     fn fhv_info(path: *const u16, out: *mut Info) -> i32;
+    fn fhv_metadata_fields(path: *const u16, context: *mut c_void, emit: FieldSink) -> i32;
     fn fhv_shell_preview(path: *const u16, edge: u32, out: *mut Image, icon: *mut u32) -> i32;
     fn fhv_decode(
         path: *const u16,
@@ -380,4 +383,60 @@ pub fn details(path: &Path) -> Result<Details, String> {
         return Err(format!("无法读取拍摄信息 (0x{hr:08X})"));
     }
     Ok(info.details())
+}
+
+type Fields = BTreeMap<String, String>;
+
+// WIC passes bounded UTF-16 slices synchronously. Own both strings before
+// returning to the decoder and never retain pointers to native metadata.
+unsafe extern "C" fn collect_field(
+    context: *mut c_void,
+    key: *const u16,
+    key_len: usize,
+    value: *const u16,
+    value_len: usize,
+) {
+    let fields = &mut *context.cast::<Fields>();
+    let key = String::from_utf16_lossy(std::slice::from_raw_parts(key, key_len));
+    let text = String::from_utf16_lossy(std::slice::from_raw_parts(value, value_len));
+    if !text.trim().is_empty() {
+        fields.insert(key, text.trim().to_owned());
+    }
+}
+
+#[tauri::command]
+pub async fn metadata_fields(
+    album: u64,
+    id: usize,
+    store: crate::Shared<'_>,
+) -> Result<Fields, String> {
+    let store = store.inner().clone();
+    crate::worker(move || {
+        let album = store.album(album)?;
+        let photo = album.entry(id)?;
+        let mut fields = Fields::new();
+        if let Ok(meta) = fs::symlink_metadata(&photo.path) {
+            for (key, time) in [("created", meta.created()), ("modified", meta.modified())] {
+                if let Some(d) = time
+                    .ok()
+                    .and_then(|v| v.duration_since(std::time::UNIX_EPOCH).ok())
+                {
+                    fields.insert(key.to_owned(), d.as_millis().to_string());
+                }
+            }
+        }
+        if photo.image {
+            // A codec may be missing or support pixels only. Keep the file
+            // properties and any fields already collected in either case.
+            unsafe {
+                fhv_metadata_fields(
+                    wide(&photo.path).as_ptr(),
+                    std::ptr::from_mut(&mut fields).cast(),
+                    collect_field,
+                );
+            }
+        }
+        Ok(fields)
+    })
+    .await
 }

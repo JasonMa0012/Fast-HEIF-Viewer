@@ -1,5 +1,13 @@
 import { t, errorText } from './i18n'
-import { useEffect, useLayoutEffect, useMemo, useState, useRef, type MouseEvent } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useRef,
+  useSyncExternalStore,
+  type MouseEvent,
+} from 'react'
 import {
   Star,
   Image as ImageIcon,
@@ -24,6 +32,7 @@ import {
 } from './model'
 import { Picture, type Display } from './Picture'
 import { request } from './pixels'
+import { neighbors, queue, type Limits } from './loading'
 import type { Session } from './session'
 
 export function Stars({
@@ -75,7 +84,25 @@ function useSize() {
   }, [])
   return { ref, ...size }
 }
-type Base = { album: Album; order: number[]; focus: number; display: Display; quality: Quality }
+type Base = {
+  album: Album
+  order: number[]
+  focus: number
+  display: Display
+  quality: Quality
+  loading: Limits
+}
+
+function prefetch(album: number, hdr: boolean, plan: string) {
+  const off = plan
+    .split(',')
+    .filter(Boolean)
+    .map((item, i) => {
+      const [id, edge] = item.split(':').map(Number)
+      return request({ album, id, edge, hdr }, 5 + i / 32, () => {})
+    })
+  return () => off.forEach((fn) => fn())
+}
 type GridProps = Base & {
   selected: number[]
   height: number
@@ -98,6 +125,7 @@ export function Grid({
   height,
   session,
   quality,
+  loading,
   display,
   showNames,
   hidden,
@@ -110,21 +138,100 @@ export function Grid({
 }: GridProps) {
   const { ref, w, h } = useSize()
   const [top, setTop] = useState(0)
-  const [scrolling, scroll] = useState(false)
-  const timer = useRef(0)
+  const direction = useRef(1)
+  const tuning = useSyncExternalStore(queue.subscribe, queue.snapshot)
+  const motion = useRef({ time: 0, y: 0, timer: 0 })
+  useEffect(() => {
+    const sample = motion.current
+    return () => {
+      clearTimeout(sample.timer)
+      sample.time = 0
+      queue.scroll(0)
+    }
+  }, [hidden, loading.auto])
   const current = new Set(selected)
   const model = useMemo(
     () => layout(order, album.entries, w - 16, height, 5),
     [order, album.entries, w, height],
   )
   const rows = visibleRows(model.rows, top, h, 1)
-  const visible = rows
+  const inView = rows
     .filter((r) => r.y + r.h >= top && r.y < top + h)
     .flatMap((r) => r.tiles.map((t) => t.id))
-    .join(',')
+  const visible = inView.join(',')
+  function trackScroll(y: number) {
+    if (hidden || !loading.auto || !tuning.grid || !h) return
+    const sample = motion.current
+    const now = performance.now()
+    const elapsed = now - sample.time
+    // Estimate photos per second from a short interval, rather than reacting
+    // to each wheel event or treating a single scrollbar jump as steady motion.
+    if (sample.time && elapsed >= 100 && elapsed < 350) {
+      queue.scroll((Math.abs(y - sample.y) * inView.length * 1000) / (h * elapsed))
+    }
+    if (!sample.time || elapsed >= 100) {
+      sample.y = y
+      sample.time = now
+    }
+    clearTimeout(sample.timer)
+    sample.timer = window.setTimeout(() => {
+      sample.time = 0
+      queue.scroll(0)
+    }, 350)
+  }
+  const dpr = window.devicePixelRatio
+  const gridEdge = (width: number, height: number) =>
+    Math.min(qualityEdge(quality, Math.max(width, height) * dpr) || 1620, 1620)
+  const first = inView[0],
+    last = inView.at(-1)
+  const forward = direction.current
+  const plan = useMemo(() => {
+    if (hidden || !tuning.grid || first === undefined || last === undefined) return []
+    const start = order.indexOf(first)
+    const ahead = neighbors(order, start, start + inView.length - 1, forward, tuning.grid)
+    // Budget at most half the LRU for speculative frames. Start with cheap
+    // thumbnails, then refine the nearest rows at their actual display size.
+    const bytes = display.hdr ? 8 : 4
+    const thumb = 320 * 320 * bytes
+    let budget = (loading.memory * 1024 * 1024) / 2
+    const ids = ahead.slice(0, Math.floor(budget / thumb))
+    budget -= ids.length * thumb
+    const edges = new Map<number, number>()
+    for (const row of visibleRows(model.rows, top, h, ids.length)) {
+      for (const tile of row.tiles) edges.set(tile.id, gridEdge(tile.w, row.h))
+    }
+    const items: string[] = []
+    const upgrades: string[] = []
+    for (const id of ids) {
+      items.push(id + ':320')
+      const edge = edges.get(id) ?? 320
+      if (edge > 320 && edge * edge * bytes <= budget) {
+        budget -= edge * edge * bytes
+        upgrades.push(id + ':' + edge)
+      }
+    }
+    items.splice(Math.max(8, inView.length, tuning.thumbnailsFirst), 0, ...upgrades)
+    return items
+  }, [
+    first,
+    last,
+    forward,
+    model,
+    loading.memory,
+    tuning.grid,
+    tuning.thumbnailsFirst,
+    hidden,
+    order,
+    quality,
+    display.hdr,
+    dpr,
+  ])
+  const windowKey = plan.join(',')
   useEffect(() => {
-    if (visible) session.prioritize(visible.split(',').map(Number))
-  }, [session, visible])
+    if (!hidden && visible)
+      session.prioritize([...visible.split(',').map(Number), ...plan.map((v) => parseInt(v))])
+  }, [session, visible, hidden, windowKey])
+  useEffect(() => prefetch(album.id, display.hdr, windowKey), [album.id, display.hdr, windowKey])
   const nav = useRef(goTo - 1)
   useLayoutEffect(() => {
     if (hidden || !w || nav.current === goTo) return
@@ -135,17 +242,18 @@ export function Grid({
     if (row.y < el.scrollTop) el.scrollTop = Math.max(0, row.y - 2)
     else if (row.y + row.h + 16 > el.scrollTop + h) el.scrollTop = row.y + row.h + 16 - h
   }, [goTo, focus, model, hidden, h, w, ref])
-  useEffect(() => () => clearTimeout(timer.current), [])
   return (
     <div
       className="grid-scroll"
+      data-parallel={tuning.parallel}
+      data-prefetch={tuning.grid}
       ref={ref}
       aria-label={t('照片网格')}
       onScroll={(e) => {
-        setTop(e.currentTarget.scrollTop)
-        scroll(true)
-        clearTimeout(timer.current)
-        timer.current = window.setTimeout(() => scroll(false), 110)
+        const next = e.currentTarget.scrollTop
+        if (next !== top) direction.current = Math.sign(next - top)
+        trackScroll(next)
+        setTop(next)
       }}
     >
       {order.length ? (
@@ -155,10 +263,9 @@ export function Grid({
               row.tiles.map(({ id, x, w: width }) => {
                 const photo = album.entries[id],
                   onView = row.y + row.h >= top && row.y < top + h
-                const full = qualityEdge(quality, Math.max(width, row.h) * window.devicePixelRatio)
                 // Original resolution is reserved for the viewer. A grid never requests
                 // a source-sized 45 MP buffer per visible cell.
-                const edge = onView ? Math.min(full || 1620, 1620) : 320
+                const edge = gridEdge(width, row.h)
                 return (
                   <div
                     key={id}
@@ -175,15 +282,16 @@ export function Grid({
                     onDoubleClick={() => open(id)}
                     onContextMenu={(e) => menu(id, e)}
                   >
-                    <Picture
-                      album={album.id}
-                      id={id}
-                      edge={edge}
-                      display={display}
-                      priority={onView ? (id === focus ? 0 : 1) : 5}
-                      pause={scrolling}
-                      transform={photo.transform}
-                    />
+                    {(onView || plan.includes(id + ':320')) && (
+                      <Picture
+                        album={album.id}
+                        id={id}
+                        edge={onView || plan.includes(id + ':' + edge) ? edge : 320}
+                        display={display}
+                        priority={onView ? (id === focus ? 0 : 1) : 4}
+                        transform={photo.transform}
+                      />
+                    )}
                     <div
                       className={
                         'overlay' +
@@ -251,6 +359,7 @@ export function Loupe({
   focus,
   display,
   quality,
+  loading,
   change,
   exit,
   rate,
@@ -281,20 +390,20 @@ export function Loupe({
     : undefined
   const edge = crop ? 0 : qualityEdge(quality, Math.max(width, height) * scale * dpr, true)
   const idx = order.indexOf(focus)
-  const neighbors = [order[idx + 1], order[idx - 1], order[idx + 2]].filter((n) => n !== undefined).join(',')
-  useEffect(() => {
-    if (!neighbors) return
-    const off = neighbors
-      .split(',')
-      .map((n) =>
-        request(
-          { album: album.id, id: +n, edge: edge > 0 && edge <= 1620 ? edge : 1620, hdr: display.hdr },
-          4,
-          () => {},
-        ),
-      )
-    return () => off.forEach((fn) => fn())
-  }, [neighbors, album.id, display.hdr, edge])
+  const lastIndex = useRef(idx)
+  const direction = useRef(1)
+  useLayoutEffect(() => {
+    if (lastIndex.current !== idx) direction.current = Math.sign(idx - lastIndex.current)
+    lastIndex.current = idx
+  }, [idx])
+  const nextEdge = edge > 0 && edge <= 1620 ? edge : 1620
+  const perFrame = nextEdge * nextEdge * (display.hdr ? 8 : 4)
+  const tuning = useSyncExternalStore(queue.subscribe, queue.snapshot)
+  const depth = Math.min(tuning.loupe, Math.floor((loading.memory * 1024 * 1024) / 2 / perFrame))
+  const plan = neighbors(order, idx, idx, Math.sign(idx - lastIndex.current) || direction.current, depth)
+    .map((id) => id + ':' + nextEdge)
+    .join(',')
+  useEffect(() => prefetch(album.id, display.hdr, plan), [album.id, display.hdr, plan])
   const drag = useRef<{ x: number; y: number; fx: number; fy: number; moved: boolean } | null>(null)
   return (
     <div className="loupe" data-zoom={!!crop}>

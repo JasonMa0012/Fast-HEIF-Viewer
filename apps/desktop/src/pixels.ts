@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import type { Crop } from './model'
+import { queue } from './loading'
 
 export interface Spec {
   album: number
@@ -19,20 +20,28 @@ type Job = {
   key: string
   spec: Spec
   priority: number
-  listeners: Set<(f: Frame | Error) => void>
+  listeners: Map<(f: Frame | Error) => void, number>
   started: boolean
+  large: boolean
+  run: () => Promise<void>
 }
 const cache = new Map<string, Frame>()
 const jobs = new Map<string, Job>()
-const limit = 240 * 1024 * 1024
-let memory = 0,
-  running = 0
+let limit = 384 * 1024 * 1024
+let memory = 0
 let generation = 0
-export function resetFrames() {
+export function clearFrames() {
   generation++
   cache.clear()
   memory = 0
-  for (const j of jobs.values()) if (!j.started) jobs.delete(j.key)
+}
+export function resetFrames() {
+  clearFrames()
+  for (const j of jobs.values()) {
+    if (j.started) continue
+    queue.cancel(j)
+    jobs.delete(j.key)
+  }
 }
 function keyOf({ album, id, edge, hdr, crop }: Spec) {
   return [album, id, edge, Number(hdr), crop?.x, crop?.y, crop?.width, crop?.height].join('/')
@@ -40,13 +49,20 @@ function keyOf({ album, id, edge, hdr, crop }: Spec) {
 export function cached(spec: Spec) {
   return cache.has(keyOf(spec))
 }
-function remember(key: string, f: Frame) {
-  if (f.pixels.byteLength > limit) return
-  while (memory + f.pixels.byteLength > limit && cache.size) {
+export function setFrameBudget(mib: number) {
+  limit = mib * 1024 * 1024
+  evict(0)
+}
+function evict(needed: number) {
+  while (memory + needed > limit && cache.size) {
     const k = cache.keys().next().value!
     memory -= cache.get(k)!.pixels.byteLength
     cache.delete(k)
   }
+}
+function remember(key: string, f: Frame) {
+  if (f.pixels.byteLength > limit) return
+  evict(f.pixels.byteLength)
   cache.set(key, f)
   memory += f.pixels.byteLength
 }
@@ -59,37 +75,22 @@ async function decode(s: Spec): Promise<Frame> {
     throw new Error('预览尺寸无效')
   return { width, height, backend, hdr: !!fp, pixels: new Uint8ClampedArray(b, 16) }
 }
-function schedule() {
-  while (running < 3) {
-    const next = [...jobs.values()]
-      .filter((j) => !j.started && j.listeners.size)
-      .sort((a, b) => a.priority - b.priority)[0]
-    if (!next) return
-    // Large source frames can consume hundreds of MiB. Serialize them.
-    if (
-      (!next.spec.edge || next.spec.edge > 1620) &&
-      [...jobs.values()].some((j) => j.started && (!j.spec.edge || j.spec.edge > 1620))
-    )
-      return
-    next.started = true
-    running++
-    const version = generation
-    decode(next.spec)
-      .then(
-        (frame) => {
-          if (version === generation) remember(next.key, frame)
-          for (const cb of next.listeners) cb(frame)
-        },
-        (err) => {
-          for (const cb of next.listeners) cb(new Error(String(err)))
-        },
-      )
-      .finally(() => {
-        jobs.delete(next.key)
-        running--
-        schedule()
-      })
+async function run(job: Job) {
+  job.started = true
+  const version = generation
+  const loaded = queue.measure(job.spec.edge)
+  let result: Frame | Error
+  try {
+    result = await decode(job.spec)
+    if (version === generation) {
+      remember(job.key, result)
+      if (job.listeners.size && result.backend < 0xfffffffe) loaded()
+    }
+  } catch (err) {
+    result = new Error(String(err))
   }
+  jobs.delete(job.key)
+  for (const cb of job.listeners.keys()) cb(result)
 }
 
 export function request(spec: Spec, priority: number, cb: (result: Frame | Error) => void) {
@@ -103,15 +104,29 @@ export function request(spec: Spec, priority: number, cb: (result: Frame | Error
   }
   let job = jobs.get(key)
   if (!job) {
-    job = { key, spec, priority, listeners: new Set(), started: false }
+    job = {
+      key,
+      spec,
+      priority,
+      listeners: new Map(),
+      started: false,
+      large: !spec.edge || spec.edge > 1620,
+      run() {
+        return run(this)
+      },
+    }
     jobs.set(key, job)
+    queue.add(job)
   }
   job.priority = Math.min(priority, job.priority)
-  job.listeners.add(cb)
-  queueMicrotask(schedule)
+  job.listeners.set(cb, priority)
+  if (!job.started) queue.wake()
   return () => {
     job.listeners.delete(cb)
-    if (!job.listeners.size && !job.started) jobs.delete(key)
+    if (!job.started && !job.listeners.size) {
+      queue.cancel(job)
+      if (jobs.get(key) === job) jobs.delete(key)
+    } else if (!job.started) job.priority = Math.min(...job.listeners.values())
   }
 }
 

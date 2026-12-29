@@ -1,3 +1,4 @@
+use super::WriteMode::{Original, Sidecar};
 use super::*;
 use std::fs;
 use tempfile::tempdir;
@@ -81,9 +82,9 @@ fn recheck_shared_sidecar_after_raw_sibling_arrives() {
     fs::write(p.with_extension("CR3"), b"new raw").unwrap();
     assert!(associated_sidecar(&p).is_err());
     assert!(associated_sidecar(&side).unwrap().is_none());
-    assert!(update(&p, region, true, &initially_unique, all_fields()).is_err());
+    assert!(update(&p, region, true, &initially_unique, all_fields(), Original).is_err());
     for rating in [Some(3), None] {
-        let result = write(&p, region, true, &initially_unique, rating).unwrap_err();
+        let result = write(&p, region, true, &initially_unique, rating, Original).unwrap_err();
         assert!(result.contains("同名"), "{result}");
     }
     assert_eq!(fs::read(&side).unwrap(), raw(1).as_bytes());
@@ -142,7 +143,7 @@ fn reads_sidecars_without_writing_and_rejects_ambiguous_or_stale_edits() {
     fs::write(&side, raw(2)).unwrap();
     // A sidecar created after enumeration must not be silently overwritten.
     assert_eq!(load_indexed(&path, region, true, false).unwrap(), indexed);
-    assert!(write(&path, region, true, &indexed, Some(4))
+    assert!(write(&path, region, true, &indexed, Some(4), Original)
         .unwrap_err()
         .contains("外部修改"));
     assert_eq!(fs::read_to_string(&side).unwrap(), raw(2));
@@ -151,10 +152,10 @@ fn reads_sidecars_without_writing_and_rejects_ambiguous_or_stale_edits() {
     assert_eq!(record.rating, 2);
     assert!(record.has_sidecar);
     assert_eq!(record.source, "sidecar");
-    assert!(write(&path, region, true, &original, Some(4)).is_err());
+    assert!(write(&path, region, true, &original, Some(4), Original).is_err());
     let ambiguous = load(&path, region, false).unwrap();
     assert_eq!(ambiguous.source, "conflict");
-    assert!(write(&path, region, false, &ambiguous, Some(1)).is_err());
+    assert!(write(&path, region, false, &ambiguous, Some(1), Original).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), bytes);
     assert_eq!(fs::read_to_string(&side).unwrap(), raw(2));
     fs::write(&side, rdf("p:SidecarForExtension='CR3' z:Rating='3'/>")).unwrap();
@@ -265,11 +266,11 @@ fn canon_copy_round_trip() {
     let mut ro = permits.clone();
     ro.set_readonly(true);
     fs::set_permissions(&path, ro).unwrap();
-    let denied = write(&path, region, true, &record, Some(4));
+    let denied = write(&path, region, true, &record, Some(4), Original);
     fs::set_permissions(&path, permits).unwrap();
     assert!(denied.is_err());
     assert_eq!(fs::read(&path).unwrap(), raw);
-    record = write(&path, region, true, &record, Some(5)).unwrap();
+    record = write(&path, region, true, &record, Some(5), Original).unwrap();
     assert_eq!(record.rating, 5);
     assert_eq!(load_indexed(&path, region, true, false).unwrap(), record);
     assert!(!side.exists());
@@ -279,7 +280,7 @@ fn canon_copy_round_trip() {
     assert_eq!(container::ranges(&changed).unwrap(), Some(begin..finish));
     let outside = load_indexed(&path, None, true, false).unwrap();
     assert_eq!(outside.rating, 5);
-    let outside = write(&path, None, true, &outside, Some(0)).unwrap();
+    let outside = write(&path, None, true, &outside, Some(0), Original).unwrap();
     assert_eq!(outside.rating, 0);
     assert_eq!(fs::read(&path).unwrap(), raw);
     record = write(
@@ -288,6 +289,7 @@ fn canon_copy_round_trip() {
         true,
         &load_indexed(&path, region, true, false).unwrap(),
         Some(5),
+        Original,
     )
     .unwrap();
     assert_eq!(record.rating, 5);
@@ -295,25 +297,21 @@ fn canon_copy_round_trip() {
         r#"z:Rating="1" z:Label="Purple" p:SidecarForExtension="HIF" p:Instructions="unchanged"/>"#,
     );
     fs::write(&side, &legacy).unwrap();
-    assert!(write(&path, region, true, &record, Some(1))
+    assert!(write(&path, region, true, &record, Some(1), Original)
         .unwrap_err()
         .contains("外部修改"));
     assert_eq!(fs::read(&path).unwrap(), changed);
     record = load(&path, region, true).unwrap();
     assert_eq!(record.source, "conflict");
-    record = write(&path, region, true, &record, None).unwrap();
+    record = write(&path, region, true, &record, None, Original).unwrap();
     assert_eq!(record.rating, 1);
     assert_eq!(fs::read_to_string(&side).unwrap(), legacy);
     for r in [2, 3, 4, 5, 0, 1] {
-        record = write(&path, region, true, &record, Some(r)).unwrap();
-        assert_eq!(record.rating, r);
+        record = write(&path, region, true, &record, Some(r), Original).unwrap();
+        assert_eq!(record.original, r);
         assert_eq!(shell::read(&path).unwrap(), r);
         assert_eq!(record.label.as_deref(), Some("Purple"));
-        assert_eq!(
-            Packet::parse(&fs::read(&side).unwrap()).unwrap().rating,
-            Some(r)
-        );
-        assert!(fs::read_to_string(&side).unwrap().contains("unchanged"));
+        assert_eq!(fs::read_to_string(&side).unwrap(), legacy);
         assert_eq!(record, load(&path, region, true).unwrap());
         assert_eq!(record, load_indexed(&path, region, true, true).unwrap());
     }
@@ -344,10 +342,10 @@ fn canon_undo_each_rating_source() {
     ] {
         fs::write(&side, &legacy).unwrap();
         let before = load(&path, xmp, true).unwrap();
-        let after = write(&path, xmp, true, &before, Some(5)).unwrap();
+        let after = write(&path, xmp, true, &before, Some(5), Original).unwrap();
         assert_ne!(before.revision(), after.revision());
-        assert!(undo(&path, xmp, true, &before, &before).is_err());
-        let restored = undo(&path, xmp, true, &after, &before).unwrap();
+        assert!(undo(&path, xmp, true, &before, &before, Original).is_err());
+        let restored = undo(&path, xmp, true, &after, &before, Original).unwrap();
         assert_eq!(restored.rating, before.rating);
         assert_eq!(restored.embedded_rating, before.embedded_rating);
         assert_eq!(restored.sidecar_rating, before.sidecar_rating);
@@ -356,9 +354,9 @@ fn canon_undo_each_rating_source() {
         assert_eq!(fs::read_to_string(&side).unwrap(), legacy);
     }
     let before = load(&path, xmp, true).unwrap();
-    let after = write(&path, xmp, true, &before, Some(5)).unwrap();
+    let after = write(&path, xmp, true, &before, Some(5), Original).unwrap();
     fs::write(&side, raw(2)).unwrap();
-    assert!(undo(&path, xmp, true, &after, &before).is_err());
+    assert!(undo(&path, xmp, true, &after, &before, Original).is_err());
     assert_eq!(fs::read_to_string(&side).unwrap(), raw(2));
     assert_eq!(shell::read(&path).unwrap(), 5);
 }
@@ -429,25 +427,119 @@ fn only_default_translation_is_replaced() {
 }
 
 #[test]
+fn sidecar_mode_keeps_the_original_and_restores_a_conflicting_packet() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("sample.HIF");
+    let side = path.with_extension("xmp");
+    let original = rdf("z:Rating='4' z:Label='Red'/>");
+    let region = Some((0, original.len() as u64));
+    let legacy = rdf("z:Rating='2' z:Label='Blue' p:Instructions='untouched'/>");
+    fs::write(&path, &original).unwrap();
+    fs::write(&side, &legacy).unwrap();
+    let before = load(&path, region, true).unwrap();
+    assert_eq!(before.source, "conflict");
+    assert!(write(&path, region, true, &before, None, Sidecar).is_err());
+    let clear = write(&path, region, true, &before, Some(0), Sidecar).unwrap();
+    assert_eq!(clear.sidecar_values().unwrap().rating, Some(0));
+    assert_eq!(clear.original, 4);
+    assert_eq!(clear, load(&path, region, true).unwrap());
+    let edited = update(&path, region, true, &clear, all_fields(), Sidecar).unwrap();
+    assert_eq!(edited.sidecar_values().unwrap().fields, all_fields());
+    assert_eq!(edited.embedded_fields, before.embedded_fields);
+    assert!(fs::read_to_string(&side).unwrap().contains("untouched"));
+    let restore = undo(&path, region, true, &edited, &clear, Sidecar).unwrap();
+    undo(&path, region, true, &restore, &before, Sidecar).unwrap();
+    assert_eq!(fs::read_to_string(&side).unwrap(), legacy);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    fs::write(&side, raw(3)).unwrap();
+    assert!(write(&path, region, true, &before, Some(5), Sidecar).is_err());
+    assert_eq!(fs::read_to_string(&side).unwrap(), raw(3));
+}
+
+#[test]
+fn jpeg_without_an_indexed_packet_does_not_silently_redirect_a_label() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("camera.jpg");
+    let side = path.with_extension("xmp");
+    // A single gray pixel. Both Huffman tables contain just one zero code.
+    let mut original = vec![0xff, 0xd8, 0xff, 0xdb, 0, 67, 0];
+    original.extend([1; 64]);
+    original.extend([0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, 1, 1, 0x11, 0]);
+    original.extend([0xff, 0xc4, 0, 38]);
+    for class in [0, 0x10] {
+        original.extend([class, 1]);
+        original.extend([0; 16]);
+    }
+    original.extend([0xff, 0xda, 0, 8, 1, 1, 0, 0, 63, 0, 0x3f, 0xff, 0xd9]);
+    fs::write(&path, &original).unwrap();
+    assert_eq!(container::ranges(&original).unwrap(), None);
+    let before = load(&path, None, true).unwrap();
+    let change = Changes {
+        label: Some("Green".into()),
+        ..Default::default()
+    };
+    let error = update(&path, None, true, &before, change.clone(), Original).unwrap_err();
+    assert!(error.contains("切换到写入同名 XMP"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(!side.exists());
+    let edited = update(&path, None, true, &before, change.clone(), Sidecar).unwrap();
+    assert_eq!(edited.sidecar_fields, change);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(associated_sidecar(&path).unwrap(), Some(side));
+}
+
+#[test]
+fn new_sidecars_disambiguate_same_stem_and_respect_existing_bindings() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("a.CR3");
+    let side = path.with_extension("xmp");
+    fs::write(&path, b"original").unwrap();
+    let before = load(&path, None, true).unwrap();
+    // The sibling arrived after directory enumeration.
+    fs::write(path.with_extension("jpg"), b"sibling").unwrap();
+    write(&path, None, true, &before, Some(3), Sidecar).unwrap();
+    assert!(!side.exists());
+    let qualified = dir.path().join("a.CR3.xmp");
+    assert_eq!(associated_sidecar(&path).unwrap(), Some(qualified.clone()));
+    let reserved = rdf("p:SidecarForExtension='JPG' z:Rating='2'/>");
+    fs::write(&side, &reserved).unwrap();
+    let loaded = load(&path, None, false).unwrap();
+    assert_eq!(loaded.rating, 3);
+    write(&path, None, false, &loaded, Some(5), Sidecar).unwrap();
+    assert_eq!(fs::read_to_string(&side).unwrap(), reserved);
+    assert_eq!(
+        Packet::parse(&fs::read(&qualified).unwrap())
+            .unwrap()
+            .rating,
+        Some(5)
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+}
+
+#[test]
 fn raw_sidecar_creation_no_overwrite_and_undo() {
     let d = tempdir().unwrap();
     let path = d.path().join("旅行.CR3");
     fs::write(&path, b"RAW payload").unwrap();
-    let side = d.path().join("旅行.CR3.xmp");
+    let side = d.path().join("旅行.xmp");
     let before = load(&path, None, true).unwrap();
     assert!(!before.has_sidecar);
     assert!(associated_sidecar(&path).unwrap().is_none());
-    let fields = update(&path, None, true, &before, all_fields()).unwrap();
+    assert!(write(&path, None, true, &before, Some(3), Original).is_err());
+    assert!(update(&path, None, true, &before, all_fields(), Original).is_err());
+    assert!(update(&path, None, true, &before, Changes::default(), Sidecar).is_ok());
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
+    let fields = update(&path, None, true, &before, all_fields(), Sidecar).unwrap();
     assert_eq!(associated_sidecar(&path).unwrap().as_ref(), Some(&side));
     assert_eq!(fields.sidecar_fields, all_fields());
     assert_eq!(fields.transform, 5);
     assert_eq!(fields.title, all_fields().title);
     assert_eq!(fields.source, "sidecar");
-    let rated = write(&path, None, true, &fields, Some(4)).unwrap();
+    let rated = write(&path, None, true, &fields, Some(4), Sidecar).unwrap();
     assert_eq!(rated.rating, 4);
-    let undone = undo(&path, None, true, &rated, &fields).unwrap();
+    let undone = undo(&path, None, true, &rated, &fields, Sidecar).unwrap();
     assert_eq!(undone.rating, 0);
-    let clear = undo(&path, None, true, &undone, &before).unwrap();
+    let clear = undo(&path, None, true, &undone, &before, Sidecar).unwrap();
     assert_eq!(clear.sidecar_fields, Changes::default());
     assert_eq!(clear.transform, 0);
     assert_eq!(clear.label, None);
@@ -484,14 +576,15 @@ fn canon_edit_fields_conflicting_sidecar_and_undo() {
         description: Some("相机".repeat(1000)),
         ..Default::default()
     };
-    assert!(update(&path, xmp, true, &initial, too_long).is_err());
+    assert!(update(&path, xmp, true, &initial, too_long, Original).is_err());
     assert_eq!(fs::read_to_string(&side).unwrap(), legacy);
     assert!(fs::read(&path).unwrap() == original);
-    let edited = update(&path, xmp, true, &initial, all_fields()).unwrap();
+    let edited = update(&path, xmp, true, &initial, all_fields(), Original).unwrap();
     assert_eq!(edited.rating, 1);
     assert_eq!(edited.original, 0);
     assert_eq!(edited.embedded_fields, all_fields());
-    assert_eq!(edited.sidecar_fields, all_fields());
+    assert_eq!(edited.sidecar_fields, initial.sidecar_fields);
+    assert_eq!(fs::read_to_string(&side).unwrap(), legacy);
     let data = fs::read(&path).unwrap();
     assert_eq!(&original[..bounds.start], &data[..bounds.start]);
     assert_eq!(&original[bounds.end..], &data[bounds.end..]);
@@ -504,12 +597,13 @@ fn canon_edit_fields_conflicting_sidecar_and_undo() {
             label: Some(String::new()),
             ..Default::default()
         },
+        Original,
     )
     .unwrap();
     assert_eq!(clear.label, None);
     assert_eq!(clear.title, all_fields().title);
-    let revert = undo(&path, xmp, true, &clear, &edited).unwrap();
-    let restored = undo(&path, xmp, true, &revert, &initial).unwrap();
+    let revert = undo(&path, xmp, true, &clear, &edited, Original).unwrap();
+    let restored = undo(&path, xmp, true, &revert, &initial, Original).unwrap();
     assert_eq!(restored.label.as_deref(), Some("Purple"));
     assert_eq!(restored.rating, 1);
     assert_eq!(restored.transform, 0);

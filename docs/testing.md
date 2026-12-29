@@ -40,6 +40,8 @@ node tests/encode-patterns.mjs ffmpeg.exe libx265
 - `npm run test:images` 解码横竖 HIF，比较 WIC 与插件的 SDR、HDR 半浮点、整图网格和跨块裁切，核验 Windows 可读的评级、内嵌包、旁车冲突与撤销。
 - `npm run test:ui` 验证双击最大化与恢复、网格和全屏、1:1 裁切、切换主题、筛选计数、批量评级、只读拒写、撤销和重试保护。HDR 模式通过 WebView 模拟，解码和显存回读走发布版代码。它不能测量物理屏幕亮度。
 - `npm run test:without-plugins` 使用独立 EXE，检查 WIC 方向、三星和清星，并逐字节验证只有评级数字变更。
+- `npm run test:loading` 用 144 张合成 HIF 在独立的配置目录中检查自动并行数与预加载张数、并行峰值、手动模式恢复、屏外预加载、缓存位置、容量、过期和清理。重新加载后等待首批预取完成，在 1440 × 900 的视口内按每秒 1200 个 CSS 像素向下滚动 4.5 秒。统计每张新进入视口的照片是否已有画布、是否已达到目标预览质量，排除首屏。仅模拟系统目录选择器的返回值。此项不测量网络延迟和屏幕实际刷新。
+- `npm run test:appearance` 在临时目录中启动独立配置，核对默认缓存位置，采样黑、白两张照片的亮色多选边缘。验证主键盘、小键盘、字号设置与重载，在 800 × 600 下检查最大字号布局，再在 150% 显示缩放下确认调整字号不会改变照片 1:1 像素尺寸。
 
 ## 可选的实拍与集成验证
 
@@ -49,9 +51,12 @@ node tests/encode-patterns.mjs ffmpeg.exe libx265
 pwsh -NoProfile -File tests/images.ps1 -Landscape $landscape -Portrait $portrait -Raw $raw
 $env:FHV_TEST_CR3 = $cr3
 npm --prefix apps/desktop run test:files
+node apps/desktop/scripts/verify-loading.mjs $hifFolder
 ```
 
 `-Raw` 和 `FHV_TEST_CR3` 均可省略。只测真实 RAW 时，运行 `pwsh -NoProfile -File tests/images.ps1 -Raw $raw` 即可继续使用合成 HIF。设置 `FHV_TEST_CR3` 后，文件测试还会检查 CR3 解码、EXIF、色标旁车和原始字节。
+
+滚动测试也可传入包含 HIF 的文件夹。测试只复制前 144 张到临时相册，数量不够时在临时相册内对副本创建硬链接，重复到 144 张。实际取图来自本机临时磁盘，同一份照片的重复访问可命中系统文件缓存。
 
 `npm --prefix apps/desktop run test:acr` 需要完整的 HIFtoACR 安装，可用 `HIFTOACR_PATH` 指向可执行文件。默认转换合成 HIF，也可用 `FHV_TEST_HIF` 指定实拍输入。脚本检查生成和复用 JXL，不启动 Photoshop。
 

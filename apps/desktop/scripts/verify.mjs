@@ -141,7 +141,20 @@ try {
     await e('[...document.querySelectorAll("[data-group=rating] small")].map(s=>+s.textContent)'),
     [12, 8, 0, 0, 0, 0],
   )
-  assert.equal(await e('+document.querySelector("[data-total]").textContent'), fixture.length)
+  assert.equal(await e('+document.querySelector("[data-total]").textContent'), names.length)
+  await wait('!!document.querySelector(".chart[data-mode=hdr] .hist-ticks")')
+  assert.deepEqual(await e('[...document.querySelectorAll(".hist-ticks span")].map(s=>s.textContent)'), [
+    '0',
+    '50',
+    '100',
+    '150',
+    '203',
+    '+2',
+    '+4',
+    '+6',
+  ])
+  await click('[data-write=sidecar]')
+  await click('[data-write=original]')
   await click('[data-group=format] [data-value=HIF]')
   await wait(allReady)
   assert.equal(
@@ -284,16 +297,29 @@ try {
   await delay(200)
   await settled()
   assert.equal(await xmp('IMG_09.HIF'), '4')
-  assert.equal(await xmp('IMG_09.xmp'), '4')
+  assert.equal(await hash(tempFile('IMG_09.xmp')), original['IMG_09.xmp'])
   await key('Backquote', String.fromCharCode(96), 192)
   await delay(200)
   await settled()
   assert.equal(await xmp('IMG_09.HIF'), '0')
-  assert.equal(await xmp('IMG_09.xmp'), '0')
+  assert.equal(await hash(tempFile('IMG_09.xmp')), original['IMG_09.xmp'])
   await key('KeyZ', 'z', 90, 2)
   await delay(200)
   await settled()
   assert.equal(await xmp('IMG_09.HIF'), '4')
+  const afterEdit = await stat(tempFile('IMG_09.HIF'))
+  await key('Digit4', '4', 52)
+  await delay(250)
+  assert.equal((await stat(tempFile('IMG_09.HIF'))).mtimeMs, afterEdit.mtimeMs)
+  await click('[data-write=sidecar]')
+  await key('Digit3', '3', 51)
+  await delay(250)
+  await settled()
+  assert.equal(await xmp('IMG_09.xmp'), '3')
+  assert.equal(await xmp('IMG_09.HIF'), '4')
+  assert.equal((await stat(tempFile('IMG_09.HIF'))).mtimeMs, afterEdit.mtimeMs)
+  await click('[data-write=original]')
+  report('Independent write targets, switching without writes and no-op edits')
   await click(tile(5))
   await key('Digit2', '2', 50)
   await key('Digit5', '5', 53)

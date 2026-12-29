@@ -1,0 +1,41 @@
+.chart {
+  container-type: inline-size;
+}
+.hist-axis {
+  color: #d8dce5;
+  /* Keep ticks apart when the user enlarges text on a narrow display. */
+  font-size: min(var(--text-tiny), 6.5cqw);
+  font-variant-numeric: tabular-nums;
+  line-height: max(16px, 1.4em);
+  background: #191c22;
+}
+/* Keep the controls below the chart still while changing photos. */
+.chart:not([data-mode]) {
+  padding-bottom: max(32px, 2.15rem);
+}
+.hist-ticks {
+  position: relative;
+  height: 1lh;
+}
+.hist-ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.hist-ticks span:first-child {
+  transform: translateX(4px);
+}
+.hist-ticks span:last-child {
+  transform: translateX(calc(-100% - 2px));
+}
+.hist-ranges {
+  display: flex;
+  text-align: center;
+  font-weight: 600;
+  letter-spacing: 0.35px;
+  background: #2c3038;
+}
+.hist-ranges span + span {
+  flex: 1;
+  color: #e4efff;
+  background: #394965;
+}

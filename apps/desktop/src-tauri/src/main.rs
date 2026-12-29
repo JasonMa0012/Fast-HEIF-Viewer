@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod cache;
 mod catalog;
 mod files;
 mod imaging;
@@ -201,21 +202,25 @@ async fn display_info(window: tauri::WebviewWindow) -> Result<(bool, u32), Strin
     worker(move || Ok(imaging::display(handle as *mut _))).await
 }
 #[tauri::command]
+async fn configure_cache(store: Shared<'_>, settings: cache::Settings) -> Result<PathBuf, String> {
+    let store = store.inner().clone();
+    worker(move || store.cache.configure(settings).map_err(|e| e.to_string())).await
+}
+#[tauri::command]
 async fn clear_cache(store: Shared<'_>) -> Result<(), String> {
-    let dir = store.cache.clone();
-    worker(move || {
-        catalog::trim_cache(&dir, true);
-        Ok(())
-    })
-    .await
+    let store = store.inner().clone();
+    worker(move || store.cache.clear().map_err(|e| e.to_string())).await
 }
 fn main() {
+    let cache = cache::default_root(std::env::var_os("FHV_DATA_DIR"));
+    let mut context = tauri::generate_context!();
+    let browser_args = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    for window in &mut context.config_mut().app.windows {
+        cache::set_webview_cache(&mut window.additional_browser_args, &cache, &browser_args);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            let cache = std::env::var_os("FHV_DATA_DIR")
-                .map(PathBuf::from)
-                .unwrap_or(app.path().app_cache_dir()?);
+        .setup(move |app| {
             app.manage(Arc::new(Store::new(cache)));
             Ok(())
         })
@@ -239,12 +244,14 @@ fn main() {
             files::drag_files,
             inspect,
             exif,
+            imaging::metadata_fields,
             preview,
             save_metadata,
             external,
             display_info,
+            configure_cache,
             clear_cache
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("Failed to start FastHeifViewer");
 }

@@ -20,13 +20,17 @@ A portable photo browser for Windows, built for culling Canon HDR PQ HIF files. 
 
 | Area | Features |
 | --- | --- |
-| Browse | Folder tree, favorites, configurable EXIF fields, thumbnails, embedded Canon previews and zoom to pixels |
-| Cull | RGB histogram, ratings, five color labels, file types, orientation and camera filters |
+| Browse | Folder tree, favorites, searchable metadata fields grouped by type, embedded Canon previews and pixel-level zoom. XMP sidecars stay out of the grid and filters |
+| Performance | Concurrency and prefetch depth adapt to load times and scrolling speed. **Settings → Performance & cache** offers manual controls, drive limits, a memory budget and disk cache options. Previews and indexes default to the system temporary folder |
+| Text size | Use Ctrl +/− or **Settings → General** to adjust text from 80% to 150%. Ctrl 0 restores 100% without changing the photo zoom |
+| Cull | RGB histogram with a numbered axis and a separate logarithmic highlight range for HDR previews, ratings, five color labels, file types, orientation and camera filters |
 | Organize | Drag to Explorer or another app. Drop on a folder inside the viewer to choose copy or move, then rename, skip or replace collisions |
 | Edit | Right-click **Run** to reveal files in Explorer, launch Photoshop or open Camera Raw. External editors are optional. HIF to Camera Raw requires a separate HIFtoACR installation and confirmation to create a JXL copy |
 | Language | Follows Windows preferences across 11 languages. Override in **Settings → General** |
 
-**Browsing is read-only.** Editing ratings, labels, descriptions or orientation saves metadata automatically. Supported JPEG and HEIF files may be updated in place. RAW files use XMP sidecars. Back up originals before bulk edits. Undo applies to supported metadata edits, not file transfers. See [metadata rules](docs/metadata.md) and the [user guide](docs/使用说明.md) in Chinese.
+**Browsing and changing the write target leave photos and sidecars untouched.** The right panel defaults to **Write to original** for supported HEIF and JPEG photos. Choose **Write to XMP** for RAW photos or to keep originals unchanged. Manual edits update only the selected target. To copy ratings and labels from an existing sidecar, choose **Import XMP into original** from the menu.
+
+Back up originals before bulk edits. Switching targets clears the metadata undo history. File transfers and explicit imports cannot be undone in the viewer. See [metadata rules](docs/metadata.md) and the [user guide](docs/使用说明.md) in Chinese.
 
 ## Updates
 

@@ -35,6 +35,8 @@ pub struct Summary {
     pub details: Option<Details>,
     pub pq: bool,
     pub rating: u8,
+    pub original_rating: u8,
+    pub sidecar_values: Option<metadata::SidecarValues>,
     pub label: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
@@ -47,6 +49,7 @@ pub struct Summary {
 }
 #[derive(Deserialize)]
 pub struct Edit {
+    pub mode: metadata::WriteMode,
     pub revision: String,
     pub rating: Option<u8>,
     pub changes: Option<metadata::Changes>,
@@ -71,6 +74,8 @@ impl Scan {
             details: attr.map(|a| a.details.clone()),
             pq: attr.is_some_and(|a| a.pq),
             rating: record.map_or(0, |r| r.rating),
+            original_rating: record.map_or(0, |r| r.original),
+            sidecar_values: record.and_then(metadata::Record::sidecar_values),
             label: record.and_then(|r| r.label.clone()),
             title: record.and_then(|r| r.title.clone()),
             description: record.and_then(|r| r.description.clone()),
@@ -98,7 +103,7 @@ pub struct Photo {
     #[serde(skip)]
     scan: Mutex<Option<Scan>>,
     #[serde(skip)]
-    history: Mutex<VecDeque<(u64, metadata::Record)>>,
+    history: Mutex<VecDeque<(u64, metadata::WriteMode, metadata::Record)>>,
     #[serde(skip)]
     key: String,
     #[serde(skip)]
@@ -107,6 +112,7 @@ pub struct Photo {
 #[derive(Serialize)]
 pub struct Album {
     pub id: u64,
+    pub medium: &'static str,
     pub root: PathBuf,
     pub parent: Option<PathBuf>,
     pub folders: Vec<String>,
@@ -119,7 +125,28 @@ pub struct Store {
     pub engines: Backends,
     pub active: Mutex<Option<Arc<Album>>>,
     pub generation: AtomicU64,
-    pub cache: PathBuf,
+    pub cache: crate::cache::Cache,
+}
+
+fn medium(root: &Path) -> &'static str {
+    use std::path::{Component, Prefix};
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetVolumePathNameW};
+    if matches!(root.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+    {
+        return "network";
+    }
+    let mut volume = [0u16; 1024];
+    unsafe {
+        if GetVolumePathNameW(PCWSTR(imaging::wide(root).as_ptr()), &mut volume).is_ok() {
+            match GetDriveTypeW(PCWSTR(volume.as_ptr())) {
+                2 | 5 => return "removable",
+                4 => return "network",
+                _ => {}
+            }
+        }
+    }
+    "fixed"
 }
 
 fn lower(p: &Path) -> String {
@@ -274,10 +301,7 @@ pub async fn list_folders(path: Option<PathBuf>) -> Result<Vec<String>, String> 
 impl Store {
     pub fn new(cache: PathBuf) -> Self {
         let engines = Backends::new();
-        let cache = cache.join("previews-v1");
-        let _ = fs::create_dir_all(&cache);
-        let location = cache.clone();
-        std::thread::spawn(move || trim_cache(&location, false));
+        let cache = crate::cache::Cache::new(cache);
         Self {
             engines,
             active: Mutex::default(),
@@ -327,11 +351,11 @@ impl Store {
             let e = ext(&path);
             if e == "xmp" {
                 xmps.insert(lower(&path), stamp(&meta));
-            } else {
-                // Include hidden files and unfamiliar camera formats, just as
-                // metadata::still_unique does when revalidating on an edit.
-                *stems.entry(lower(&path)).or_default() += 1;
+                continue;
             }
+            // Include hidden files and unfamiliar camera formats, just as
+            // metadata::still_unique does when revalidating on an edit.
+            *stems.entry(lower(&path)).or_default() += 1;
             if visible {
                 files.push((path, stamp(&meta), meta.is_file()))
             }
@@ -378,6 +402,7 @@ impl Store {
             .unwrap_or_default();
         let result = Arc::new(Album {
             id: generation,
+            medium: medium(&root),
             parent: root.parent().map(Path::to_path_buf),
             root,
             folders,
@@ -400,9 +425,10 @@ impl Store {
         }
         let mut guard = p.scan.lock().unwrap();
         let entry = guard.get_or_insert_with(|| {
-            let file = self.cache.join(format!("{}.json", p.key));
-            if let Some(cached) = fs::read(&file)
-                .ok()
+            let file = format!("{}.json", p.key);
+            if let Some(cached) = self
+                .cache
+                .get(&file, 4 * 1024 * 1024)
                 .and_then(|b| serde_json::from_slice(&b).ok())
             {
                 return cached;
@@ -410,7 +436,7 @@ impl Store {
             let scan = self.read(a, p);
             if scan.error.is_none() && scan.attr.is_some() && scan.record.is_some() {
                 if let Ok(data) = serde_json::to_vec(&scan) {
-                    let _ = fs::write(&file, data);
+                    self.cache.put(file, &data);
                 }
             }
             scan
@@ -453,21 +479,21 @@ impl Store {
         // A webview only names the operation and may not supply new byte ranges.
         let mut history = p.history.lock().unwrap();
         let record = if let Some(undo) = edit.undo {
-            let (_, restore) = history
+            let (_, mode, restore) = history
                 .back()
-                .filter(|(seq, _)| *seq == undo)
+                .filter(|(seq, mode, _)| *seq == undo && *mode == edit.mode)
                 .ok_or("此项已无法撤销，请核对文件")?;
-            let result = metadata::undo(&p.path, xmp, p.unique, expected, restore)?;
+            let result = metadata::undo(&p.path, xmp, p.unique, expected, restore, *mode)?;
             history.pop_back();
             result
         } else {
             let result = if let Some(changes) = edit.changes {
-                metadata::update(&p.path, xmp, p.unique, expected, changes)?
+                metadata::update(&p.path, xmp, p.unique, expected, changes, edit.mode)?
             } else {
-                metadata::write(&p.path, xmp, p.unique, expected, rating)?
+                metadata::write(&p.path, xmp, p.unique, expected, rating, edit.mode)?
             };
             if editing {
-                history.push_back((edit.sequence, expected.clone()));
+                history.push_back((edit.sequence, edit.mode, expected.clone()));
                 if history.len() > 40 {
                     history.pop_front();
                 }
@@ -476,27 +502,27 @@ impl Store {
             }
             result
         };
-        p.changed.store(true, Ordering::Release);
+        if edit.mode == metadata::WriteMode::Original && expected.revision() != record.revision() {
+            p.changed.store(true, Ordering::Release);
+            // Generic property handlers can reorganize the file even when pixels stay untouched.
+            scan.attr = self.engines.probe(&p.path, a.plugins).ok();
+        }
         scan.record = Some(record);
-        // Generic property handlers can reorganize the file even when pixels stay untouched.
-        scan.attr = self.engines.probe(&p.path, a.plugins).ok();
         scan.error = None;
         Ok(scan.summary(id))
     }
     pub fn preview(&self, a: &Album, id: usize, req: Request) -> Result<Vec<u8>, String> {
         let p = a.entry(id)?;
         let disk = (p.image
-            && req.edge > 0
-            && req.edge <= 320
+            && matches!(req.edge, 320 | 800 | 1620)
+            && req.hdr <= 1
             && req.width == 0
+            && req.height == 0
             && !p.changed.load(Ordering::Acquire))
-        .then(|| {
-            self.cache
-                .join(format!("{}-{}-{}.raw", p.key, req.edge, req.hdr))
-        });
+        .then(|| format!("{}-{}-{}.raw", p.key, req.edge, req.hdr));
         if let Some(data) = disk
             .as_ref()
-            .and_then(|path| fs::read(path).ok())
+            .and_then(|name| self.cache.get(name, 16 + u64::from(req.edge).pow(2) * 8))
             .filter(|b| valid_cache(b, &req))
         {
             return Ok(data);
@@ -504,12 +530,7 @@ impl Store {
         let bytes = self.engines.decode(&p.path, &req, a.plugins, p.image)?;
         if let Some(path) = disk {
             if valid_cache(&bytes, &req) {
-                let _ = fs::write(&path, &bytes);
-                static NEW: AtomicU64 = AtomicU64::new(0);
-                if NEW.fetch_add(1, Ordering::Relaxed) % 256 == 255 {
-                    let cache = self.cache.clone();
-                    std::thread::spawn(move || trim_cache(&cache, false));
-                }
+                self.cache.put(path, &bytes);
             }
         }
         Ok(bytes)
@@ -535,35 +556,6 @@ fn valid_cache(bytes: &[u8], req: &Request) -> bool {
         && hdr <= req.hdr
         && hdr <= 1
         && bytes.len() == 16 + (w * h * (4 + hdr * 4)) as usize
-}
-
-pub fn trim_cache(dir: &Path, all: bool) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut items = entries
-        .flatten()
-        .filter_map(|x| {
-            let p = x.path();
-            let stem = p.file_stem()?.to_str()?;
-            if !matches!(ext(&p).as_str(), "json" | "raw")
-                || stem.len() < 64
-                || !stem.bytes().take(64).all(|b| b.is_ascii_hexdigit())
-            {
-                return None;
-            }
-            let m = x.metadata().ok()?;
-            Some((m.last_write_time(), m.file_size(), p))
-        })
-        .collect::<Vec<_>>();
-    items.sort_unstable_by_key(|i| std::cmp::Reverse(i.0));
-    let mut total = 0;
-    for (_, size, p) in items {
-        total += size;
-        if all || total > 512 * 1024 * 1024 {
-            let _ = fs::remove_file(p);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -612,6 +604,8 @@ mod tests {
             "a10.NEF",
             "a2.CR3",
             "a2.xmp",
+            "a10.NEF.XMP",
+            "unrelated.xMp",
             "a2.mov",
             "b.txt",
             "无扩展",
@@ -621,20 +615,22 @@ mod tests {
         }
         let store = Store::new(d.path().join("app"));
         let a = store.open(album.join("a2.CR3"), false, 0).unwrap();
-        assert_eq!(a.entries.len(), 6);
+        assert_eq!(a.entries.len(), 5);
         let pos = |name| a.entries.iter().position(|p| p.name == name).unwrap();
         assert!(pos("a2.CR3") < pos("a10.NEF"));
         assert_eq!(a.focus, pos("a2.CR3"));
         let raw = &a.entries[a.focus];
         assert!(raw.raw && raw.image && raw.sidecar && !raw.unique);
         assert!(a.entries[pos("a10.NEF")].raw);
-        assert!(!a.entries[pos("a2.xmp")].sidecar);
+        assert!(a.entries[pos("a10.NEF")].sidecar);
+        assert!(a.entries.iter().all(|p| ext(&p.path) != "xmp"));
         assert!(!a.entries[pos("无扩展")].image);
         let txt = pos("b.txt");
         let summary = store.scan(&a, txt).unwrap();
         assert_eq!(summary.backend, "Explorer");
         assert!(summary.error.is_none() && summary.revision.is_none() && summary.details.is_none());
         let edit = Edit {
+            mode: metadata::WriteMode::Original,
             revision: String::new(),
             rating: Some(3),
             changes: None,

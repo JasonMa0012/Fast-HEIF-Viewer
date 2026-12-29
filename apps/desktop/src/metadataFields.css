@@ -1,0 +1,105 @@
+.exif .metadata-heading {
+  max-width: none;
+  color: var(--pink);
+  font-size: var(--text-small);
+  font-weight: 600;
+  padding: 7px 0 5px;
+}
+.dialog:has(.metadata-groups) {
+  width: min(710px, 92vw);
+}
+.metadata-controls,
+.metadata-controls label,
+.metadata-groups summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.metadata-controls {
+  margin: 4px 0 12px;
+  flex-wrap: wrap;
+}
+.metadata-search {
+  flex: 1 1 175px;
+  background: var(--input);
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--dim);
+}
+.metadata-search:focus-within {
+  border-color: var(--pink);
+}
+.metadata-search input {
+  background: transparent;
+  color: var(--text);
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border: none;
+  outline: none;
+}
+.metadata-groups {
+  height: clamp(140px, calc(86vh - 200px), 530px);
+  overflow-y: auto;
+  border-block: 1px solid var(--stroke);
+  scrollbar-gutter: stable;
+}
+.metadata-groups details {
+  border-bottom: 1px solid var(--line);
+}
+.metadata-groups summary {
+  cursor: pointer;
+  color: var(--muted);
+  list-style: none;
+  padding: 3px 6px;
+}
+.metadata-groups summary span {
+  font-weight: 600;
+}
+.metadata-groups summary small {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.metadata-groups summary button {
+  color: var(--pink);
+  font-size: var(--text-small);
+}
+.metadata-groups details[open] .caret {
+  transform: rotate(90deg);
+}
+.metadata-groups .field-list {
+  margin: 0 5px 10px;
+  gap: 2px 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(275px, 100%), 1fr));
+}
+.metadata-groups .field-list label {
+  min-width: 0;
+  border-radius: 5px;
+  padding: 5px;
+  cursor: pointer;
+  justify-content: start;
+}
+.metadata-groups .field-list input {
+  flex: none;
+}
+.metadata-groups .field-list label:hover,
+.metadata-groups summary:hover {
+  background: var(--hover);
+}
+.metadata-groups label span,
+.metadata-groups label small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.metadata-groups label span {
+  flex-shrink: 0;
+  max-width: 73%;
+}
+.metadata-groups label small {
+  margin-left: auto;
+}
+.metadata-groups + .actions small {
+  margin-right: auto;
+}

@@ -22,6 +22,7 @@ export type Photo = {
 }
 export type Album = {
   id: number
+  medium: import('./loading').Medium
   root: string
   parent?: string
   folders: string[]

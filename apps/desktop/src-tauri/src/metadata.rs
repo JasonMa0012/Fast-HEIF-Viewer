@@ -25,6 +25,13 @@ use std::{
 const MAX_XMP: u64 = 4 * 1024 * 1024;
 pub type Region = Option<(u64, u64)>;
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum WriteMode {
+    Original,
+    Sidecar,
+}
+
 /// Only specified properties are changed. Empty strings clear a text field.
 /// The preview transform is measured *after* the decoder's EXIF orientation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +98,7 @@ pub struct Record {
     // String so a JS round-trip cannot lose FILETIME precision.
     revision: String,
     // Undo needs both sources, not their reconciled display value.
-    original: u8,
+    pub original: u8,
     embedded_rating: Option<RatingState>,
     sidecar_rating: Option<RatingState>,
     embedded_fields: Changes,
@@ -99,9 +106,29 @@ pub struct Record {
     padding: Vec<(usize, u8)>,
 }
 
+// Preserve the difference between an absent field (inherit from the photo)
+// and an explicit clear, including an XMP rating of zero.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SidecarValues {
+    pub rating: Option<u8>,
+    #[serde(flatten)]
+    pub fields: Changes,
+}
+
 impl Record {
     pub fn revision(&self) -> &str {
         &self.revision
+    }
+
+    pub fn sidecar_values(&self) -> Option<SidecarValues> {
+        self.has_sidecar.then(|| SidecarValues {
+            rating: match self.sidecar_rating {
+                Some(RatingState::Rated(n)) => Some(n),
+                Some(RatingState::Rejected) => Some(0),
+                _ => None,
+            },
+            fields: self.sidecar_fields.clone(),
+        })
     }
 }
 
@@ -281,9 +308,10 @@ fn snapshot(
     path: &Path,
     xmp: Region,
     unique: bool,
-    editing: bool,
+    mode: Option<WriteMode>,
     check_sidecar: bool,
 ) -> Result<Snapshot, String> {
+    let editing = mode.is_some();
     let mut original = open(path, editing).map_err(io)?;
     let mut hash = Sha256::new();
     let size = digest(&original, &mut hash)?;
@@ -312,7 +340,7 @@ fn snapshot(
         None if !native => shell::read(path).unwrap_or(0),
         None => match shell::read(path) {
             Ok(r) => r,
-            Err(e) if editing => return Err(e),
+            Err(e) if mode == Some(WriteMode::Original) => return Err(e),
             Err(e) => {
                 problem = Some(e);
                 0
@@ -408,7 +436,7 @@ pub fn load_indexed(
     unique_stem: bool,
     sidecar_exists: bool,
 ) -> Result<Record, String> {
-    snapshot(path, xmp, unique_stem, false, sidecar_exists).map(|s| s.record)
+    snapshot(path, xmp, unique_stem, None, sidecar_exists).map(|s| s.record)
 }
 
 enum Edit<'a> {
@@ -424,6 +452,7 @@ pub fn write(
     unique_stem: bool,
     expected: &Record,
     rating: Option<u8>,
+    mode: WriteMode,
 ) -> Result<Record, String> {
     if rating.is_some_and(|n| n > 5) {
         return Err("星级仅允许 0 至 5".into());
@@ -434,6 +463,7 @@ pub fn write(
         unique_stem,
         expected,
         rating.map_or(Edit::Import, Edit::Stars),
+        mode,
     )
 }
 
@@ -443,12 +473,20 @@ pub fn update(
     unique_stem: bool,
     expected: &Record,
     changes: Changes,
+    mode: WriteMode,
 ) -> Result<Record, String> {
     changes.validate()?;
-    save(path, xmp, unique_stem, expected, Edit::Fields(changes))
+    save(
+        path,
+        xmp,
+        unique_stem,
+        expected,
+        Edit::Fields(changes),
+        mode,
+    )
 }
 
-/// Restore each source independently. Only the prior successful save's
+/// Restore only the previously edited target. Only the prior successful save's
 /// revision is accepted; intervening edits must never be silently undone.
 pub fn undo(
     path: &Path,
@@ -456,13 +494,14 @@ pub fn undo(
     unique_stem: bool,
     expected: &Record,
     restore: &Record,
+    mode: WriteMode,
 ) -> Result<Record, String> {
     if (!expected.has_sidecar && restore.has_sidecar)
         || expected.embedded_rating.is_some() != restore.embedded_rating.is_some()
     {
         return Err("元数据来源已变化，无法撤销".into());
     }
-    save(path, xmp, unique_stem, expected, Edit::Undo(restore))
+    save(path, xmp, unique_stem, expected, Edit::Undo(restore), mode)
 }
 
 fn change_packet(
@@ -506,19 +545,24 @@ fn change_packet(
     }
 }
 
-fn new_sidecar(path: &Path, edit: &Edit<'_>) -> Result<stage::Change, String> {
+fn new_sidecar(path: &Path, unique: bool, edit: &Edit<'_>) -> Result<stage::Change, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .ok_or("无法确定旁车扩展名")?;
-    let mut qualified = path.as_os_str().to_owned();
-    qualified.push(".xmp");
+    let mut destination = path.with_extension("xmp");
+    // Only use the conventional basename when it cannot shadow a sibling or
+    // an existing sidecar explicitly reserved for another extension.
+    if !unique || destination.try_exists().map_err(io)? || !still_unique(path)? {
+        destination = path.to_path_buf();
+        destination.as_mut_os_string().push(".xmp");
+    }
     let empty = format!(
         r##"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:SidecarForExtension="{}"/></rdf:RDF></x:xmpmeta>"##,
         quick_xml::escape::escape(ext)
     );
     let bytes = change_packet(&Xmp::new(empty.into_bytes())?, edit, None, false)?;
-    stage::Change::create(Path::new(&qualified), bytes)
+    stage::Change::create(&destination, bytes)
 }
 
 fn save(
@@ -527,32 +571,40 @@ fn save(
     unique_stem: bool,
     expected: &Record,
     edit: Edit<'_>,
+    mode: WriteMode,
 ) -> Result<Record, String> {
-    let mut state = snapshot(path, xmp, unique_stem, true, true)?;
+    let original = mode == WriteMode::Original;
+    if original && (!native_rating(path) || (xmp.is_none() && matches!(edit, Edit::Fields(_)))) {
+        return Err("无法安全写入源文件的此项元数据，请切换到写入同名 XMP".into());
+    }
+    let mut state = snapshot(path, xmp, unique_stem, Some(mode), true)?;
     if state.record != *expected {
         return Err("照片或旁车已在外部修改，请刷新后重试".into());
     }
-    let native = native_rating(path);
     let side = state.sidecar.as_ref().map(|s| &s.xmp.packet);
     if matches!(edit, Edit::Import) {
-        if !native {
+        if !original {
             return Err("此格式的元数据仅保存在 XMP 旁车，不能导入原图".into());
         }
         if side.is_none_or(|s| s.rating.is_none() && s.label.is_none()) {
             return Ok(state.record);
         }
     }
-    // A label or caption edit must not promote a legacy sidecar star to the
-    // original, or resolve a pre-existing rating conflict without permission.
+    if matches!(&edit, Edit::Fields(fields) if *fields == Changes::default()) {
+        return Ok(state.record);
+    }
+    // Always verify against the chosen file's own values. The reconciled
+    // rating can legitimately be different when a second source exists.
     let target = match &edit {
-        Edit::Stars(n) if native => *n,
+        Edit::Stars(n) if original => *n,
         Edit::Import => side.and_then(|s| s.rating).unwrap_or(expected.original),
         Edit::Undo(old) => old.original,
         _ => expected.original,
     };
     let embedded = state.embedded.as_ref();
-    let side_patch = match &state.sidecar {
-        Some(s) if !matches!(edit, Edit::Import) => {
+    let side_patch = match (mode, &state.sidecar) {
+        (WriteMode::Original, _) => None,
+        (WriteMode::Sidecar, Some(s)) => {
             let updated = change_packet(&s.xmp, &edit, None, false)?;
             if updated.len() as u64 > MAX_XMP {
                 return Err("修改后旁车超过 4 MiB".into());
@@ -563,14 +615,9 @@ fn save(
                 None
             }
         }
-        None if (matches!(edit, Edit::Stars(_)) && !native)
-            || (matches!(edit, Edit::Fields(_)) && embedded.is_none()) =>
-        {
-            Some(new_sidecar(path, &edit)?)
-        }
-        _ => None,
+        (WriteMode::Sidecar, None) => Some(new_sidecar(path, unique_stem, &edit)?),
     };
-    let original_patch = if !native {
+    let original_patch = if !original {
         None
     } else if let (Some(before), Some((offset, _))) = (embedded, xmp) {
         let mut updated = change_packet(before, &edit, side, true)?;
@@ -606,10 +653,10 @@ fn save(
             None
         }
     };
-    if native && original_patch.is_none() && shell::read(path)? != target {
-        return Err("Windows 评级与内嵌值冲突，未写入".into());
+    if original_patch.is_none() && side_patch.is_none() {
+        return Ok(state.record);
     }
-    let check = snapshot(path, xmp, unique_stem, true, true)?;
+    let check = snapshot(path, xmp, unique_stem, Some(mode), true)?;
     if check.record != state.record {
         return Err("准备保存时照片或旁车已改变".into());
     }
@@ -617,26 +664,24 @@ fn save(
     stage::commit(original_patch, side_patch, || {
         let now = load(path, xmp, unique_stem)?;
         let valid = match &edit {
+            Edit::Stars(_) if original => now.embedded_fields == expected.embedded_fields,
             Edit::Stars(n) => {
-                now.rating == *n
-                    && (!now.has_sidecar || now.sidecar_rating == Some(RatingState::Rated(*n)))
+                now.sidecar_rating == Some(RatingState::Rated(*n))
+                    && now.sidecar_fields == expected.sidecar_fields
             }
             Edit::Import => side.is_some_and(|s| {
-                s.rating.is_none_or(|n| now.rating == n)
+                s.rating.is_none_or(|n| now.original == n)
                     && s.label
                         .as_deref()
                         .is_none_or(|v| now.label.as_deref().unwrap_or_default() == v)
             }),
+            Edit::Fields(fields) if original => {
+                now.embedded_rating == expected.embedded_rating
+                    && now.embedded_fields == fields.overlay(&expected.embedded_fields)
+            }
             Edit::Fields(fields) => {
-                let same_stars = expected.rating == now.rating
-                    && expected.embedded_rating == now.embedded_rating
-                    && (expected.sidecar_rating == now.sidecar_rating || !expected.has_sidecar);
-                same_stars
-                    && (embedded.is_none()
-                        || now.embedded_fields == fields.overlay(&expected.embedded_fields))
-                    && (!now.has_sidecar
-                        || now.sidecar_fields == fields.overlay(&expected.sidecar_fields))
-                    && (embedded.is_some() || now.has_sidecar)
+                (now.sidecar_rating == expected.sidecar_rating || !expected.has_sidecar)
+                    && now.sidecar_fields == fields.overlay(&expected.sidecar_fields)
             }
             Edit::Undo(old) => {
                 now.rating == old.rating
@@ -648,10 +693,22 @@ fn save(
                             && matches!(now.sidecar_rating, Some(RatingState::Missing { .. }))))
             }
         };
-        if !valid || (native && (shell::read(path)? != target || now.original != target)) {
+        let intact = if original {
+            now.sidecar_fields == expected.sidecar_fields
+                && now.sidecar_rating == expected.sidecar_rating
+                && shell::read(path)? == target
+        } else {
+            now.embedded_fields == expected.embedded_fields
+                && now.embedded_rating == expected.embedded_rating
+        };
+        if !valid || !intact || now.original != target {
             return Err("保存后读回的元数据不一致".into());
         }
         Ok(now)
     })
-    .inspect(|_| shell::notify(path))
+    .inspect(|_| {
+        if original {
+            shell::notify(path);
+        }
+    })
 }

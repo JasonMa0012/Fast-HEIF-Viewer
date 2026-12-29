@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <map>
 #include <stdexcept>
 #include <vector>
 
@@ -20,6 +21,8 @@ using Microsoft::WRL::ComPtr;
 #define CHECK(expr) do { if (!(expr)) throw std::runtime_error("Check failed: " #expr); } while(false)
 
 extern "C" int32_t fhv_shell_preview(const wchar_t*, uint32_t, FhvImage*, uint32_t*);
+extern "C" int32_t fhv_metadata_fields(const wchar_t*, void*,
+    void (*)(void*, const wchar_t*, size_t, const wchar_t*, size_t));
 
 struct Image : FhvImage {
     Image() : FhvImage{} {}
@@ -128,6 +131,15 @@ void canonSample(const wchar_t* path, bool portrait) {
     CHECK(info.height == (portrait ? 8192u : 5464u));
     CHECK(std::strstr(info.camera, "Canon") && info.lens[0] && info.exposure[0] && info.aperture[0]);
     CHECK(info.iso[0] && info.focal[0] && info.date[4] == '-');
+    using Fields = std::map<std::wstring, std::wstring>;
+    Fields fields;
+    CHECK(!fhv_metadata_fields(path, &fields,
+        [](void* context, const wchar_t* key, size_t n, const wchar_t* value, size_t m) {
+            static_cast<Fields*>(context)->emplace(std::wstring(key, n), std::wstring(value, m));
+        }));
+    CHECK(fields.at(L"/ifd/{ushort=272}").find(L"Canon") != std::wstring::npos);
+    CHECK(fields.at(L"/ifd/{ushort=34665}/{ushort=34855}") == std::to_wstring(std::stoi(info.iso)));
+    CHECK(std::stod(fields.at(L"/ifd/{ushort=34665}/{ushort=33437}")) > 0);
     const bool pattern = !std::strcmp(info.camera, "Canon layout test");
     const auto checkSdr = [pattern, portrait](const Image& image) {
         if (!pattern) return;

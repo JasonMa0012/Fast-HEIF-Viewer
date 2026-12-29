@@ -11,9 +11,17 @@ import {
   type Rotation,
 } from './model'
 import { resetFrames } from './pixels'
+import { queue } from './loading'
 
+export type WriteMode = 'original' | 'sidecar'
+type ReadSummary = Summary & {
+  originalRating?: number
+  sidecarValues?: Changes & { rating?: number }
+}
 type Edit = {
   id: number
+  mode: WriteMode
+  wasCleared?: boolean
   rating: number | null
   sequence: number
   changes?: Changes
@@ -23,6 +31,7 @@ type Edit = {
 }
 type Failure = {
   name: string
+  mode?: WriteMode
   changes?: Changes
   rating: number | null
   reason: string
@@ -65,11 +74,18 @@ export class Session {
   private stopped = false
   private settled: (() => void)[] = []
   private pendingKey: string
+  private mode: WriteMode
+  private paired = new Map<number, ReadSummary>()
+  private clearedKey: string
+  private cleared: Map<string, string>
   failures: Failure[]
-  constructor(album: Album, update: Update, announce: (s: string) => void) {
+  constructor(album: Album, update: Update, announce: (s: string) => void, mode: WriteMode = 'original') {
     this.album = album
     this.update = update
     this.announce = announce
+    this.mode = mode
+    this.clearedKey = 'cleared-ratings.' + album.root
+    this.cleared = new Map(Object.entries(read<Record<string, string>>(this.clearedKey, {}) ?? {}))
     this.pendingKey = 'unfinished.' + album.root
     this.failures = read<Failure[]>(this.pendingKey, [])
     this.remaining = new Set(album.entries.map((_, i) => i))
@@ -77,6 +93,13 @@ export class Session {
   }
   get pending() {
     return this.edits.length + (this.current ? 1 : 0)
+  }
+  setWriteMode(mode: WriteMode) {
+    if (this.mode === mode || this.pending) return
+    this.mode = mode
+    this.undoStack = []
+    for (const item of this.paired.values()) this.receive(item)
+    this.emit()
   }
   async whenSaved() {
     if (this.pending) await new Promise<void>((resolve) => this.settled.push(resolve))
@@ -94,6 +117,7 @@ export class Session {
       const { name, revision } = this.album.entries[item.id]
       todo.set(name, {
         name,
+        mode: item.mode,
         revision,
         undo: !!item.undo,
         rating: item.rating,
@@ -104,14 +128,34 @@ export class Session {
     if (todo.size) persist(this.pendingKey, [...todo.values()])
     else localStorage.removeItem('fhv.' + this.pendingKey)
   }
-  start() {
+  private scanning = 0
+  private indexers = 2
+  start(indexers: number) {
     const ids = this.album.entries.map((_, i) => i)
     this.prioritize([
       this.album.focus,
       ...ids.slice(0, 12),
       ...ids.filter((i) => this.album.entries[i].sidecar),
     ])
-    for (let i = 0; i < 3; i++) void this.scan()
+    this.setIndexers(indexers)
+  }
+  setIndexers(indexers: number) {
+    this.indexers = indexers
+    this.fillScans(3)
+  }
+  private fillScans(size: number) {
+    while (!this.stopped && this.remaining.size && this.scanning < this.indexers) {
+      this.scanning++
+      queue.add({
+        priority: size === 3 ? 3 : 7,
+        run: async () => {
+          if (this.scanning <= this.indexers && this.remaining.size && !this.stopped)
+            await this.scan(queue.maximum === 1 ? 1 : size)
+          this.scanning--
+          this.fillScans(12)
+        },
+      })
+    }
   }
   prioritize(ids: number[]) {
     this.priority = [...new Set([...ids, ...this.priority].filter((id) => this.remaining.has(id)))]
@@ -119,38 +163,66 @@ export class Session {
   stop() {
     this.stopped = true
   }
-  private async scan() {
-    let size = 3
-    while (this.remaining.size && !this.stopped) {
-      const ids: number[] = []
-      while (ids.length < size && this.remaining.size) {
-        const id = this.priority.shift() ?? this.remaining.values().next().value!
-        if (this.remaining.delete(id)) ids.push(id)
+  private async scan(size: number) {
+    const ids: number[] = []
+    while (ids.length < size && this.remaining.size) {
+      const id = this.priority.shift() ?? this.remaining.values().next().value!
+      if (this.remaining.delete(id)) ids.push(id)
+    }
+    const versions = ids.map((i) => this.version.get(i))
+    try {
+      const batch = await invoke<Summary[]>('inspect', { album: this.album.id, ids })
+      if (this.stopped) return
+      for (const [index, item] of batch.entries()) {
+        if (this.version.get(item.id) !== versions[index]) continue
+        this.receive(item)
       }
-      const versions = ids.map((i) => this.version.get(i))
-      try {
-        const batch = await invoke<Summary[]>('inspect', { album: this.album.id, ids })
-        if (this.stopped) break
-        for (const [index, item] of batch.entries()) {
-          if (this.version.get(item.id) !== versions[index]) continue
-          this.receive(item)
-        }
-        this.emit()
-      } catch (e) {
-        if (!this.stopped) this.announce(errorText(e))
-        return
-      }
-      size = 16
-      await new Promise((r) => setTimeout(r, 8))
+      this.emit()
+    } catch (e) {
+      if (!this.stopped) this.announce(errorText(e))
+      return
     }
   }
   private apply(job: Edit) {
     const p = this.album.entries[job.id]
     this.album.entries[job.id] = { ...p, ...job.changes, rating: job.rating ?? p.rating }
   }
-  private receive(item: Summary) {
-    this.album.entries[item.id] = { ...this.album.entries[item.id], ...item }
+  private receive(item: ReadSummary) {
+    const p = this.album.entries[item.id]
+    const side = item.sidecarValues
+    if (side) this.paired.set(item.id, item)
+    else this.paired.delete(item.id)
+    let display = item
+    if (side && this.mode === 'sidecar') {
+      display = {
+        ...item,
+        source: 'sidecar',
+        rating: side.rating ?? item.originalRating ?? item.rating,
+        label: side.label ?? item.label,
+        title: side.title ?? item.title,
+        description: side.description ?? item.description,
+        transform: side.transform ?? item.transform,
+      }
+    } else if (item.originalRating === 0 && this.cleared.get(p.name) === item.revision) {
+      display = { ...item, rating: 0, source: 'none' }
+    }
+    this.album.entries[item.id] = { ...p, ...display }
     for (const job of this.edits) if (job.id === item.id) this.apply(job)
+  }
+  // Camera files commonly start at zero; keep showing an existing external
+  // rating until the user explicitly clears it. Pin that choice only to this
+  // exact pair of versions, without stamping the original or its sidecar.
+  private rememberClear(job: Edit, result: ReadSummary, name: string) {
+    const cleared = job.undo
+      ? job.undo.wasCleared
+      : job.mode === 'original' && job.rating !== null
+        ? job.rating === 0
+        : job.wasCleared
+    if (cleared && result.originalRating === 0 && result.sidecarValues?.rating) {
+      this.cleared.set(name, result.revision)
+    } else if (!this.cleared.delete(name)) return
+    if (this.cleared.size) persist(this.clearedKey, Object.fromEntries(this.cleared))
+    else localStorage.removeItem('fhv.' + this.clearedKey)
   }
   private ready(ids: number[]) {
     if (!ids.length || this.stopped) return false
@@ -174,6 +246,7 @@ export class Session {
     } = this.album.entries[id]
     return {
       id,
+      mode: undo?.mode ?? this.mode,
       rating,
       undo,
       changes,
@@ -189,24 +262,29 @@ export class Session {
   }
   change(ids: number[], change: Changes | Rotation) {
     if (!this.ready(ids)) return
-    const jobs = ids.map((id) => {
+    const jobs: Edit[] = []
+    for (const id of ids) {
       const p: Photo = this.album.entries[id]
-      return this.job(
-        id,
-        null,
-        undefined,
-        typeof change === 'string' ? { transform: rotated(p.transform ?? 0, change) } : change,
+      const fields = typeof change === 'string' ? { transform: rotated(p.transform ?? 0, change) } : change
+      const changes = Object.fromEntries(
+        Object.entries(fields).filter(
+          ([key, value]) => value !== (p[key as keyof Changes] ?? (key === 'transform' ? 0 : '')),
+        ),
       )
-    })
+      if (Object.keys(changes).length) jobs.push(this.job(id, null, undefined, changes))
+    }
     this.commit(jobs)
   }
   private commit(jobs: Edit[]) {
+    if (!jobs.length) return
     this.undoStack.push(jobs)
     if (this.undoStack.length > 40) this.undoStack.shift()
     this.enqueue(jobs)
   }
   rate(ids: number[], rating: number) {
     if (!this.ready(ids)) return false
+    ids = ids.filter((id) => this.album.entries[id].rating !== rating)
+    if (!ids.length) return true
     const last = this.undoStack.at(-1)
     // Rapid corrections made before the first write form a single undo step.
     if (
@@ -216,7 +294,10 @@ export class Session {
       last[0].id === ids[0] &&
       this.edits.at(-1) === last[0]
     ) {
-      last[0].rating = rating
+      if (last[0].before.rating === rating) {
+        this.undoStack.pop()
+        this.edits.pop()
+      } else last[0].rating = rating
       this.album.entries[ids[0]] = { ...this.album.entries[ids[0]], rating }
       this.remember()
       this.emit()
@@ -245,7 +326,7 @@ export class Session {
     this.enqueue(restore)
   }
   importSelected(ids: number[]) {
-    if (!this.ready(ids)) return
+    if (this.mode !== 'original' || !this.ready(ids)) return
     const list = ids.filter((i) => canImport(this.album.entries[i]))
     if (!list.length) {
       this.announce(t('没有可导入旁车的 HEIF 或 JPEG 照片'))
@@ -259,7 +340,14 @@ export class Session {
     const jobs: Edit[] = []
     for (const f of this.failures) {
       const id = this.album.entries.findIndex((p) => p.name === f.name)
-      if (id < 0 || f.undo || !f.revision || this.album.entries[id].revision !== f.revision) continue
+      if (
+        id < 0 ||
+        f.undo ||
+        f.mode !== this.mode ||
+        !f.revision ||
+        this.album.entries[id].revision !== f.revision
+      )
+        continue
       jobs.push(this.job(id, f.rating, undefined, f.changes))
     }
     if (!jobs.length) {
@@ -297,10 +385,12 @@ export class Session {
       const { name, revision } = this.album.entries[id]
       try {
         if (!revision) throw new Error(t('文件版本未知，已取消保存'))
-        const result = await invoke<Summary>('save_metadata', {
+        job.wasCleared = this.cleared.get(name) === revision
+        const result = await invoke<ReadSummary>('save_metadata', {
           album: this.album.id,
           id,
           edit: {
+            mode: job.mode,
             revision,
             rating,
             changes: job.undo ? undefined : job.changes,
@@ -309,6 +399,7 @@ export class Session {
           },
         })
         this.version.set(id, (this.version.get(id) ?? 0) + 1)
+        this.rememberClear(job, result, name)
         this.receive(result)
         this.failures = this.failures.filter((f) => f.name !== name)
         count++
@@ -318,6 +409,7 @@ export class Session {
         this.failures = this.failures.filter((f) => f.name !== name)
         this.failures.push({
           name,
+          mode: job.mode,
           rating,
           changes: job.changes,
           revision,

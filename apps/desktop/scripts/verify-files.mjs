@@ -25,6 +25,7 @@ try {
   await writeFile(file('04.txt'), 'plain')
   await writeFile(file('05.unknownfhv'), 'other')
   await writeFile(file('06'), 'no extension')
+  await writeFile(file('07.XmP'), 'unassociated')
   await writeFile(path.join(dest, '04.txt'), 'original')
   view = await launch(exe)
   await useChineseControls(view)
@@ -104,6 +105,11 @@ try {
   await wait('!!' + el(picture) + '&&' + ready + '&&document.querySelectorAll(".chart polyline").length===3')
   await wait('!!document.querySelector(".tree .nav-item.active")')
   assert.equal(await e('document.querySelectorAll(".tile").length'), haveRaw ? 7 : 6)
+  assert.deepEqual(
+    await e('[...document.querySelectorAll(".chart[data-mode=sdr] .hist-ticks span")].map(s=>s.textContent)'),
+    ['0', '64', '128', '192', '255'],
+  )
+  assert.equal(await e('document.querySelector(".hist-ranges").textContent.includes("HDR")'), false)
   assert.equal(await e(el(other + ' canvas') + '.dataset.backend'), '4294967295')
   assert.equal(await e('document.querySelectorAll(".location,.nav-item.action,.recent").length'), 0)
   // CDP can dispatch a drag to the window edge but cannot hold down the OS
@@ -194,6 +200,8 @@ try {
   await click(folder, 'right')
   await click('.popup [title="添加到收藏夹"]')
   await wait('!!document.querySelector(".favorites .tree-name")')
+  await click('[data-write=sidecar]')
+  await wait('document.querySelector("[data-write=sidecar]").ariaPressed==="true"')
   if (haveRaw) {
     await click(tile('03.CR3'))
     await wait('document.querySelector(".exif").innerText.includes("尺寸")')
@@ -201,14 +209,14 @@ try {
     await shot('mixed-raw')
     await click('.colors [data-label=Green]')
     await settled()
-    assert.match(await readFile(file('03.CR3.xmp'), 'utf8'), /Green/)
+    assert.match(await readFile(file('03.xmp'), 'utf8'), /Green/)
     assert.deepEqual(await readFile(file('03.CR3')), await readFile(raw))
     console.log('PASS CR3 WIC, EXIF, XMP label, original bytes unchanged')
   }
   await click(picture)
   await key('Digit3', 51)
   await settled()
-  assert.match(await readFile(file('01.bmp.xmp'), 'utf8'), /Rating(?:>|=")3/)
+  assert.match(await readFile(file('01.xmp'), 'utf8'), /Rating(?:>|=")3/)
   await key('KeyZ', 90, true)
   await settled()
   await click('.colors [data-label=Red]')
@@ -234,10 +242,13 @@ try {
   await settled()
   assert.match(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
   await click('.exif button[title="自定义元数据显示"]')
+  assert.ok(await e('document.querySelectorAll(".metadata-groups details").length >= 12'))
+  assert.ok(await e('document.querySelectorAll(".field-list label").length >= 180'))
+  await shot('metadata-picker')
   await click('.field-list label:first-child')
   await click('dialog .primary')
   assert.doesNotMatch(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
-  assert.match(await readFile(file('01.bmp.xmp'), 'utf8'), /照片标题 &amp; 说明/)
+  assert.match(await readFile(file('01.xmp'), 'utf8'), /照片标题 &amp; 说明/)
   assert.deepEqual(await readFile(file('01.bmp')), bitmap())
   console.log(
     'PASS histogram, rating, label filter, rotation and undo, caption, custom fields, original bytes unchanged',

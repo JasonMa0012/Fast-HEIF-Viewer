@@ -1,5 +1,5 @@
 import { t, errorText, useLanguage } from './i18n'
-import { useEffect, useRef, useState, memo } from 'react'
+import { useLayoutEffect, useRef, useState, memo } from 'react'
 import { ImageOff } from 'lucide-react'
 import { cached, paint, request, type Frame, type Spec } from './pixels'
 import type { Crop } from './model'
@@ -12,7 +12,6 @@ type PictureProps = {
   display: Display
   crop?: Crop
   priority?: number
-  pause?: boolean
   transform?: number
 }
 export const Picture = memo(function Picture({
@@ -22,11 +21,11 @@ export const Picture = memo(function Picture({
   display,
   crop,
   priority = 1,
-  pause = false,
   transform = 0,
 }: PictureProps) {
   useLanguage()
   const box = useRef<HTMLDivElement>(null)
+  const painted = useRef('')
   const [error, setError] = useState('')
   const [fallback, setFallback] = useState(false)
   const [busy, setBusy] = useState(true)
@@ -35,8 +34,13 @@ export const Picture = memo(function Picture({
     y = crop?.y,
     cw = crop?.width,
     ch = crop?.height
-  useEffect(() => {
+  useLayoutEffect(() => {
     const target = box.current!
+    // Crossing the viewport raises a tile's priority. Retain an already
+    // painted preview instead of briefly resetting it to the loading state.
+    const signature = [album, id, hdr, white, edge, x, y, cw, ch].join('/')
+    if (painted.current === signature) return
+    painted.current = ''
     let current = true,
       version = 0
     const clean: (() => void)[] = []
@@ -70,7 +74,10 @@ export const Picture = memo(function Picture({
         target.replaceChildren(canvas)
         shown = true
         setFallback(hdr && !result.hdr && result.backend < 0xfffffffe)
-        if (isFinal) setBusy(false)
+        if (isFinal) {
+          painted.current = signature
+          setBusy(false)
+        }
       } catch (e) {
         if (!current || version !== stamp) return
         if (spec.hdr) {
@@ -92,15 +99,14 @@ export const Picture = memo(function Picture({
     }
     if (!known && !roi && (edge === 0 || edge > 1620) && !cached(mid)) load(mid, priority + 1, false)
     const wait = known || edge === 320 ? 0 : roi ? 30 : edge === 0 || edge > 1620 ? 300 : 70
-    const timer = window.setTimeout(() => {
-      if (!pause || known || edge === 320) load(full, priority + (known ? 0 : 1), true)
-    }, wait)
+    const timer = wait ? window.setTimeout(() => load(full, priority + 1, true), wait) : 0
+    if (!wait) load(full, priority, true)
     return () => {
       current = false
       clearTimeout(timer)
       clean.forEach((fn) => fn())
     }
-  }, [album, id, hdr, white, edge, x, y, cw, ch, priority, pause])
+  }, [album, id, hdr, white, edge, x, y, cw, ch, priority])
   return (
     <div className="picture" data-id={id} data-state={error ? 'error' : busy ? 'loading' : 'ready'}>
       <div

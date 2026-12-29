@@ -11,13 +11,18 @@ import {
   Settings2,
   FolderTree,
   LoaderCircle,
+  Search,
 } from 'lucide-react'
-import { ancestors, pathKey, type Album, type Photo, type Details } from './model'
+import { ancestors, pathKey, colorNames, extension, type Album, type Photo, type Details } from './model'
 import { Dialog, base, join } from './Panels'
-import { usePreference } from './session'
+import { read, usePreference } from './session'
+import { queue } from './loading'
+import { defaultFields, metadataGroups, metadataValues, needsDetails } from './metadataFields'
+import './metadataFields.css'
 
 type Props = {
   album: Album | null
+  focus: number
   photo?: Photo
   details?: Details
   saved: string[]
@@ -58,7 +63,7 @@ export function Section({
 }
 
 type Listing = { paths?: string[]; error?: string }
-function Tree({ album, saved, navigate, menu, refresh }: Omit<Props, 'photo' | 'details'>) {
+function Tree({ album, saved, navigate, menu, refresh }: Omit<Props, 'photo' | 'details' | 'focus'>) {
   useLanguage()
   const [expanded, setExpanded] = useState(new Set<string>())
   const [cache, setCache] = useState<Record<string, Listing>>({})
@@ -198,27 +203,168 @@ function Tree({ album, saved, navigate, menu, refresh }: Omit<Props, 'photo' | '
   )
 }
 
-const fields = {
-  title: '标题',
-  description: '说明',
-  camera: '相机',
-  lens: '镜头',
-  focal: '焦距',
-  date: '拍摄时间',
-  exposure: '快门',
-  aperture: '光圈',
-  iso: 'ISO',
-  size: '尺寸',
-  bytes: '大小',
-  backend: '解码',
-  color: '色彩',
+type Values = Record<string, string | undefined>
+function FieldPicker({
+  groups,
+  values,
+  selected,
+  set,
+  close,
+  loading,
+}: {
+  groups: ReturnType<typeof metadataGroups>
+  values: Values
+  selected: Set<string>
+  set: (ids: string[]) => void
+  close: () => void
+  loading: boolean
+}) {
+  const [search, setSearch] = useState('')
+  const [present, setPresent] = useState(false)
+  const query = search.trim().toLowerCase()
+  const matches = groups
+    .map(({ group, name, items }) => ({
+      group,
+      name,
+      items: items.filter(
+        ({ id, label, name: tag }) =>
+          (!present || values[id]) &&
+          (!query || [name, id, tag, label, values[id]].join(' ').toLowerCase().includes(query)),
+      ),
+    }))
+    .filter(({ items }) => items.length)
+  function toggle(ids: string[], on: boolean) {
+    const next = new Set(selected)
+    for (const id of ids) {
+      if (on) next.add(id)
+      else next.delete(id)
+    }
+    set([...next])
+  }
+  return (
+    <Dialog title={t('自定义元数据显示')} close={close}>
+      <div className="metadata-controls">
+        <label className="metadata-search">
+          <Search />
+          <input
+            type="text"
+            aria-label={t('搜索元数据')}
+            placeholder={t('搜索元数据')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {loading && <LoaderCircle className="spinning" />}
+        </label>
+        <label>
+          <input type="checkbox" checked={present} onChange={(e) => setPresent(e.target.checked)} />
+          {t('仅显示当前文件的字段')}
+        </label>
+      </div>
+      <div className="metadata-groups" key={query + present}>
+        {!matches.length && !loading && <p className="dim">{t('没有匹配的字段')}</p>}
+        {matches.map(({ name, group, items }) => {
+          const count = items.filter(({ id }) => selected.has(id)).length
+          const all = count === items.length
+          return (
+            <details key={group} open={!!query || present || group === '常用'}>
+              <summary>
+                <ChevronRight className="caret" />
+                <span>{name}</span>
+                <small>
+                  {count} / {items.length}
+                </small>
+                <button
+                  onClick={(e) => {
+                    e.preventDefault()
+                    toggle(
+                      items.map(({ id }) => id),
+                      !all,
+                    )
+                  }}
+                >
+                  {all ? t('清除') : t('全选')}
+                </button>
+              </summary>
+              <div className="field-list">
+                {items.map(({ id, name: tag, label }) => (
+                  <label key={id} title={[tag, id, values[id]].filter(Boolean).join(' · ')}>
+                    <input
+                      type="checkbox"
+                      value={id}
+                      checked={selected.has(id)}
+                      onChange={(e) => toggle([id], e.target.checked)}
+                    />
+                    <span>{label}</span>
+                    <small>{values[id] || '—'}</small>
+                  </label>
+                ))}
+              </div>
+            </details>
+          )
+        })}
+      </div>
+      <div className="actions">
+        <small>{t('{n} 项已选', { n: selected.size })}</small>
+        <button onClick={() => set(defaultFields)}>{t('恢复默认')}</button>
+        <button className="button primary" onClick={close}>
+          {t('完成')}
+        </button>
+      </div>
+    </Dialog>
+  )
 }
-const keys = Object.keys(fields) as (keyof typeof fields)[]
-function Exif({ photo: p, details: d }: Pick<Props, 'photo' | 'details'>) {
+
+function Exif({ album, focus, photo: p, details: d }: Pick<Props, 'photo' | 'details' | 'album' | 'focus'>) {
+  const { locale } = useLanguage()
   const [customize, setCustomize] = useState(false)
-  const [hidden, setHidden] = usePreference<string[]>('hidden-fields', [])
-  const data = {
+  const initial = useMemo(() => {
+    const hidden = read<string[]>('hidden-fields', [])
+    return defaultFields.filter((id) => !hidden.includes(id))
+  }, [])
+  const [ids, setIds] = usePreference<string[]>('metadata-fields', initial)
+  const selected = new Set(ids)
+  const [loaded, setLoaded] = useState<{ key: string; values: Record<string, string> }>()
+  const albumId = album?.id
+  const key =
+    albumId !== undefined && p && (customize || ids.some(needsDetails))
+      ? [albumId, focus, p.revision].join(':')
+      : ''
+  const loading = !!key && loaded?.key !== key
+  useEffect(() => {
+    if (!loading) return
+    let active = true
+    const task = {
+      priority: 2,
+      run: async () => {
+        const result = await invoke<Record<string, string>>('metadata_fields', {
+          album: albumId,
+          id: focus,
+        }).catch(() => ({}))
+        if (active) setLoaded({ key, values: metadataValues(result) })
+      },
+    }
+    // Avoid opening intermediate files when quickly stepping through photos.
+    const timer = setTimeout(() => queue.add(task), 75)
+    return () => {
+      active = false
+      clearTimeout(timer)
+      queue.cancel(task)
+    }
+  }, [albumId, focus, key, loading])
+  const extra = loaded?.key === key ? loaded.values : undefined
+  const groups = useMemo(
+    () => metadataGroups([...ids, ...Object.keys(extra ?? {})], locale === 'zh-CN', caption),
+    [extra, ids, locale],
+  )
+  const data: Values = {
+    ...extra,
     ...d,
+    folder: album?.root,
+    format: p && caption(extension(p.name)),
+    rating: p?.image ? p.rating?.toString() : undefined,
+    label: p?.label && (Object.hasOwn(colorNames, p.label) ? caption(colorNames[p.label]) : p.label),
+    created: extra?.created && new Date(Number(extra.created)).toLocaleString(locale),
+    modified: extra?.modified && new Date(Number(extra.modified)).toLocaleString(locale),
     title: p?.title,
     description: p?.description,
     size: p?.width ? p.width + ' × ' + p.height : '',
@@ -231,58 +377,52 @@ function Exif({ photo: p, details: d }: Pick<Props, 'photo' | 'details'>) {
     color: p?.pq ? 'BT.2020 · PQ' : '',
   }
   return (
-    <Section
-      className="exif"
-      name="EXIF 元数据"
-      icon={<Camera />}
-      action={
-        <button className="icon" title={t('自定义元数据显示')} onClick={() => setCustomize(true)}>
-          <Settings2 />
-        </button>
-      }
-    >
-      {p ? (
-        <>
-          <div className="detail-title" title={p.name}>
-            {p.name}
-          </div>
-          <dl>
-            {keys.map((k) =>
-              !hidden.includes(k) && data[k] ? (
-                <div key={k}>
-                  <dt>{caption(fields[k])}</dt>
-                  <dd title={data[k]}>{data[k]}</dd>
-                </div>
-              ) : null,
-            )}
-          </dl>
-        </>
-      ) : (
-        <small className="hint">{t('选择文件查看详细信息')}</small>
-      )}
+    <>
+      <Section
+        className="exif"
+        name="EXIF 元数据"
+        icon={<Camera />}
+        action={
+          <button className="icon" title={t('自定义元数据显示')} onClick={() => setCustomize(true)}>
+            <Settings2 />
+          </button>
+        }
+      >
+        {p ? (
+          <>
+            <div className="detail-title" title={p.name}>
+              {p.name}
+            </div>
+            {groups.map(({ group, name, items }) => {
+              const visible = items.filter(({ id }) => selected.has(id) && data[id])
+              return visible.length ? (
+                <dl key={group} aria-label={name}>
+                  {group !== '常用' && <dt className="metadata-heading">{name}</dt>}
+                  {visible.map(({ id, label, name: tag }) => (
+                    <div key={id}>
+                      <dt title={tag}>{label}</dt>
+                      <dd title={data[id]}>{data[id]}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null
+            })}
+          </>
+        ) : (
+          <small className="hint">{t('选择文件查看详细信息')}</small>
+        )}
+      </Section>
       {customize && (
-        <Dialog title={t('自定义元数据显示')} close={() => setCustomize(false)}>
-          <div className="field-list">
-            {keys.map((k) => (
-              <label key={k}>
-                {caption(fields[k])}
-                <input
-                  type="checkbox"
-                  checked={!hidden.includes(k)}
-                  onChange={() => setHidden((a) => (a.includes(k) ? a.filter((n) => n !== k) : [...a, k]))}
-                />
-              </label>
-            ))}
-          </div>
-          <div className="actions">
-            <button onClick={() => setHidden([])}>{t('恢复默认')}</button>
-            <button className="button primary" onClick={() => setCustomize(false)}>
-              {t('完成')}
-            </button>
-          </div>
-        </Dialog>
+        <FieldPicker
+          groups={groups}
+          values={data}
+          selected={selected}
+          set={setIds}
+          close={() => setCustomize(false)}
+          loading={loading}
+        />
       )}
-    </Section>
+    </>
   )
 }
 export function Folders(props: Props) {
@@ -304,7 +444,7 @@ export function Folders(props: Props) {
   return (
     <aside className="folders">
       {tree}
-      <Exif photo={props.photo} details={props.details} />
+      <Exif album={props.album} focus={props.focus} photo={props.photo} details={props.details} />
     </aside>
   )
 }

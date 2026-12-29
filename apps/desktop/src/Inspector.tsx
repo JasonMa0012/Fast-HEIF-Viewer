@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ChartNoAxesCombined,
   Star,
-  FileImage,
   X,
   SlidersHorizontal,
   ArrowDownWideNarrow,
@@ -13,6 +12,8 @@ import {
   Check,
 } from 'lucide-react'
 import { Section } from './Folders'
+import { distribution, exposure, histogramAxis, referenceWhite } from './histogram'
+import './histogram.css'
 import { request } from './pixels'
 import { Stars } from './Viewer'
 import {
@@ -29,35 +30,20 @@ import {
   type Facet,
   type tally,
 } from './model'
-import { usePreference } from './session'
+import { usePreference, type WriteMode } from './session'
 
-function distribution(pixels: Uint8ClampedArray) {
-  const bins = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]
-  let under = 0,
-    over = 0
-  for (let i = 0; i < pixels.length; i += 4) {
-    const r = pixels[i],
-      g = pixels[i + 1],
-      b = pixels[i + 2]
-    bins[0][r]++
-    bins[1][g]++
-    bins[2][b]++
-    if (Math.max(r, g, b) === 0) under++
-    if (Math.max(r, g, b) === 255) over++
-  }
-  const percent = (n: number) => (400 * n) / pixels.length
-  return { bins, black: percent(under), white: percent(over) }
-}
 function Histogram({ album, focus }: { album: number; focus: number }) {
   const [data, set] = useState<ReturnType<typeof distribution>>()
   const [log, setLog] = usePreference('histogram-log', true)
   const [cursor, at] = useState<number>()
   useEffect(() => {
     set(undefined)
+    at(undefined)
     if (focus < 0) return
-    return request({ album, id: focus, edge: 320, hdr: false }, 1, (frame) => {
-      if (!(frame instanceof Error) && !frame.hdr && frame.backend !== 0xffffffff)
-        set(distribution(frame.pixels))
+    // Ask for linear pixels even on SDR monitors. Ordinary photos still
+    // return RGBA8, and only true RGBA16F previews get the extended axis.
+    return request({ album, id: focus, edge: 320, hdr: true }, 1, (frame) => {
+      if (!(frame instanceof Error) && frame.backend !== 0xffffffff) set(distribution(frame))
     })
   }, [album, focus])
   const lines = useMemo(() => {
@@ -68,6 +54,9 @@ function Histogram({ album, focus }: { album: number; focus: number }) {
       Array.from(b, (n, x) => x + ',' + (99 - (96 * scale(n)) / max).toFixed(2)).join(' '),
     )
   }, [data, log])
+  const hdr = !!data?.hdr
+  const { ticks, end } = histogramAxis(hdr)
+  const sample = hdr ? t('HDR 预览 · 320 px 采样') : t('SDR 预览 · 320 px 采样')
   return (
     <Section
       className="hist"
@@ -75,31 +64,40 @@ function Histogram({ album, focus }: { album: number; focus: number }) {
       name="RGB 直方图"
       action={
         <button className="scale-switch" title={t('切换纵轴刻度')} onClick={() => setLog(!log)}>
-          {log ? t('对数') : t('线性')}
+          ↕ {log ? t('对数') : t('线性')}
         </button>
       }
     >
       <div
         className="chart"
-        title={t('SDR 预览 · 320 px 采样')}
+        data-mode={data ? (hdr ? 'hdr' : 'sdr') : undefined}
         onMouseLeave={() => at(undefined)}
         onMouseMove={(e) => {
+          if (!data) return
           const b = e.currentTarget.getBoundingClientRect()
-          at(Math.max(0, Math.min(255, Math.round(((e.clientX - b.x) * 255) / b.width))))
+          at(Math.max(0, Math.min(end, Math.round(((e.clientX - b.x) * end) / b.width))))
         }}
       >
-        <svg viewBox="0 0 255 100" preserveAspectRatio="none" aria-label={t('SDR 预览 RGB 分布')}>
+        <svg
+          viewBox={`0 0 ${end} 100`}
+          preserveAspectRatio="none"
+          aria-label={hdr ? t('HDR 预览 RGB 分布') : t('SDR 预览 RGB 分布')}
+        >
+          {hdr && <rect x={referenceWhite} width={end - referenceWhite} height="100" fill="#394965" />}
           {[1, 2, 3].map((n) => (
+            <path key={n} d={`M0 ${n * 25}h${end}`} stroke="#ffffff20" />
+          ))}
+          {ticks.slice(1, -1).map((x) => (
             <path
-              key={n}
-              d={'M' + n * 63.75 + ' 0v100 M0 ' + n * 25 + 'h255'}
-              stroke="#ffffff20"
-              strokeWidth=".8"
+              key={x}
+              d={`M${x} 0v100`}
+              stroke={hdr && x === referenceWhite ? '#ffe7b5' : '#ffffff27'}
+              vectorEffect="non-scaling-stroke"
             />
           ))}
           {lines.map((line, i) => (
             <g key={i} style={{ color: ['#ff6268', '#47df95', '#639bff'][i] }}>
-              <polygon points={'0,100 ' + line + ' 255,100'} fill="currentColor" opacity=".13" />
+              <polygon points={`0,100 ${line} ${end},100`} fill="currentColor" opacity=".13" />
               <polyline
                 points={line}
                 fill="none"
@@ -110,15 +108,41 @@ function Histogram({ album, focus }: { album: number; focus: number }) {
             </g>
           ))}
           {data && cursor !== undefined && (
-            <path d={'M' + cursor + ' 0v100'} stroke="#fffd" strokeWidth="1" />
+            <path d={`M${cursor} 0v100`} stroke="#fffd" vectorEffect="non-scaling-stroke" />
           )}
         </svg>
-        {!data && <small>{focus < 0 ? t('未选择照片') : t('暂无预览数据')}</small>}
+        {data ? (
+          <div className="hist-axis" title={sample}>
+            <div className="hist-ticks">
+              {ticks.map((x) => {
+                const ev = hdr && x > referenceWhite ? exposure(x) : 0
+                if (ev % 2) return null
+                return (
+                  <span key={x} style={{ left: (100 * x) / end + '%' }}>
+                    {ev ? '+' + ev : x}
+                  </span>
+                )
+              })}
+            </div>
+            <div className="hist-ranges">
+              <span style={{ width: hdr ? (100 * referenceWhite) / end + '%' : '100%' }}>
+                {hdr ? 'SDR · nit' : 'SDR · 8 bit'}
+              </span>
+              {hdr && <span>HDR · EV</span>}
+            </div>
+          </div>
+        ) : (
+          <small>{focus < 0 ? t('未选择照片') : t('暂无预览数据')}</small>
+        )}
       </div>
       <div className="hist-stats">
         {cursor !== undefined && data ? (
           <>
-            {cursor}
+            {hdr
+              ? cursor > referenceWhite
+                ? '+' + numberText(exposure(cursor), 2) + ' EV'
+                : cursor + ' nit'
+              : cursor}
             {data.bins.map((b, i) => (
               <span key={i}>
                 {'RGB'[i]} {b[cursor]}
@@ -130,8 +154,8 @@ function Histogram({ album, focus }: { album: number; focus: number }) {
             <span title={t('三个通道均为 0 的像素比例')}>
               {t('全黑 {value}', { value: data ? numberText(data.black, 2) + '%' : '—' })}
             </span>
-            <span>{t('SDR 预览')}</span>
-            <span title={t('任一通道达到 255 的像素比例')}>
+            <span title={sample}>{data ? '320 px' : '—'}</span>
+            <span title={hdr ? t('任一通道超过 203 nit 的像素比例') : t('任一通道达到 255 的像素比例')}>
               {t('高光 {value}', { value: data ? numberText(data.white, 2) + '%' : '—' })}
             </span>
           </>
@@ -147,10 +171,11 @@ type Props = {
   photo?: Photo
   count: number
   editable: boolean
-  canEmbed: boolean
+  writeMode: WriteMode
+  setWriteMode: (mode: WriteMode) => void
+  locked: boolean
   rate: (n: number) => void
   label: (v: string) => void
-  importNow: () => void
   stats: ReturnType<typeof tally>
   filter: Filter
   change: (f: Filter) => void
@@ -164,7 +189,7 @@ const source: Record<string, string> = {
   conflict: '需确认',
   unknown: '未知',
 }
-function Rating({ photo: p, count, editable, canEmbed, rate, label, importNow }: Props) {
+function Rating({ photo: p, count, editable, writeMode, setWriteMode, locked, rate, label }: Props) {
   return (
     <Section
       name="评分与色标"
@@ -199,16 +224,25 @@ function Rating({ photo: p, count, editable, canEmbed, rate, label, importNow }:
           </button>
         </div>
         {(p?.problem || p?.error) && <small className="warning">{errorText(p.problem || p.error)}</small>}
-        <button
-          className="button wide"
-          data-action="embed"
-          disabled={!canEmbed}
-          onClick={importNow}
-          title={t('将已有旁车的星级和色标写入所选 HEIF / JPEG 原片')}
+        <div
+          className="segmented write-mode"
+          role="group"
+          aria-label={t('编辑元数据')}
+          title={t('仅在手动修改元数据时写入')}
         >
-          <FileImage />
-          {t('写入所选元数据')}
-        </button>
+          {(['original', 'sidecar'] as const).map((mode) => (
+            <button
+              key={mode}
+              data-write={mode}
+              disabled={locked}
+              className={mode === writeMode ? 'selected' : ''}
+              aria-pressed={mode === writeMode}
+              onClick={() => setWriteMode(mode)}
+            >
+              {mode === 'original' ? t('写入源文件') : t('写入同名 XMP')}
+            </button>
+          ))}
+        </div>
       </div>
     </Section>
   )

@@ -1,5 +1,5 @@
 import { t, caption, initializeLanguage, numberText, useLanguage, errorText } from './i18n'
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -40,6 +40,7 @@ import {
   type Filter,
 } from './model'
 import { Grid, Loupe } from './Viewer'
+import { textScalePreference, textScaleShortcut } from './textScale'
 import type { Display } from './Picture'
 import { Settings, Failures } from './Panels'
 import { UpdateNotice, useUpdates } from './Updates'
@@ -48,8 +49,9 @@ import { Inspector } from './Inspector'
 import { Menus, type Popup } from './Menus'
 import { ConfirmConversion, type Conversion, type RunPlugin } from './runPlugins'
 import { useFileActions } from './FileActions'
-import { Session, read, usePreference } from './session'
-import { resetFrames } from './pixels'
+import { Session, read, persist, usePreference, type WriteMode } from './session'
+import { clearFrames, setFrameBudget } from './pixels'
+import { limits, queue, type Limits } from './loading'
 import './index.css'
 
 const app = getCurrentWindow()
@@ -92,6 +94,11 @@ const one = (n: number) => (n < 0 ? noSelection : { picked: [n], focus: n, ancho
 function App() {
   useLanguage()
   const [theme, setTheme] = usePreference<Theme>('theme', 'system')
+  const [storedScale, setTextScale] = usePreference('text-scale', 100)
+  const textScale = textScalePreference(storedScale)
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--text-scale', String(textScale / 100))
+  }, [textScale])
   const [quality, setQuality] = usePreference<Quality>('quality', 'auto')
   const [height, setHeight] = usePreference('row-height', 234)
   const [enabled, setEnabled] = usePreference('plugins', true)
@@ -99,6 +106,10 @@ function App() {
   const [right, showRight] = usePreference('right', true)
   const [advance, setAdvance] = usePreference('advance', false)
   const [names, setNames] = usePreference('names', false)
+  const [writeMode, setWriteMode] = usePreference<WriteMode>('write-mode', 'original')
+  const [loading, setLoading] = useState(() => limits(read('loading', null)))
+  const [cachePath, setCachePath] = useState('')
+  const loadOptions = useRef(loading)
   const [saved, setSaved] = usePreference<string[]>('favorites', [])
   const [lastPath, setLastPath] = usePreference('last-path', read<string[]>('recent', [])[0] ?? '')
   const [editors, setEditors] = usePreference<Editor[] | null>('editors', null)
@@ -131,7 +142,8 @@ function App() {
   const pending = session?.pending ?? 0
   const failed = session?.failures.length ?? 0
   const editable = !!selected.length && selected.every((id) => photos?.[id]?.image) && !busy
-  const canEmbed = editable && selected.some((id) => canImport(photos![id])) && !pending
+  const canEmbed =
+    writeMode === 'original' && editable && selected.some((id) => canImport(photos![id])) && !pending
   const files = useFileActions({
     album,
     session,
@@ -157,6 +169,14 @@ function App() {
   function closeMenu() {
     setPopup(null)
   }
+  async function configure(options: Limits) {
+    const path = await invoke<string>('configure_cache', { settings: options })
+    setCachePath(path)
+    loadOptions.current = options
+    setFrameBudget(options.memory)
+    queue.configure(options, ref.current?.album.medium ?? 'fixed')
+    ref.current?.setIndexers(options.indexers)
+  }
   function view(on: boolean, target = focus) {
     if (on && !order.includes(target)) return
     if (on) setChosen(one(target))
@@ -177,7 +197,8 @@ function App() {
       const next = await invoke<Album>('open_album', { path, plugins: plugin })
       if (ticket !== serial.current) return
       ref.current?.stop()
-      const s = new Session(next, setAlbum, announce)
+      queue.configure(loadOptions.current, next.medium)
+      const s = new Session(next, setAlbum, announce, writeMode)
       ref.current = s
       setAlbum(next)
       const keep = refresh && album && pathKey(album.root) === pathKey(next.root)
@@ -197,7 +218,7 @@ function App() {
       setLastPath(next.root)
       if (loupe) view(false)
       scrollToFocus((x) => x + 1)
-      s.start()
+      s.start(loadOptions.current.indexers)
     } catch (e) {
       if (ticket === serial.current) announce(errorText(e))
     } finally {
@@ -332,7 +353,10 @@ function App() {
     return () => media.removeEventListener('change', update)
   }, [theme])
   useEffect(() => {
-    invoke<Startup>('startup')
+    setFrameBudget(loading.memory)
+    configure(loading)
+      .catch((error) => announce(t('缓存目录不可用') + ' · ' + errorText(error)))
+      .then(() => invoke<Startup>('startup'))
       .then((data) => {
         setBoot(data)
         const path = data.path || lastPath
@@ -381,6 +405,13 @@ function App() {
   }, [])
   useEffect(() => {
     function handle(e: KeyboardEvent) {
+      const scale = textScaleShortcut(e, textScale)
+      if (scale !== undefined) {
+        e.preventDefault()
+        if (popup) closeMenu()
+        setTextScale(scale)
+        return
+      }
       if (document.querySelector('dialog[open]')) return
       if (e.code === 'Escape') {
         if (popup) closeMenu()
@@ -509,7 +540,7 @@ function App() {
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
   })
-  const controls = { album: album!, order, focus, quality, display }
+  const controls = { album: album!, order, focus, quality, display, loading }
   return (
     <main
       className="app"
@@ -557,6 +588,7 @@ function App() {
         {left && (
           <Folders
             album={album}
+            focus={focus}
             photo={photo}
             details={photo?.details}
             saved={saved}
@@ -601,10 +633,15 @@ function App() {
             photo={photo}
             count={selected.length}
             editable={editable && !files.working}
-            canEmbed={canEmbed && !files.working}
+            writeMode={writeMode}
+            locked={!!pending || busy || files.working}
+            setWriteMode={(mode) => {
+              if (session?.pending) return
+              session?.setWriteMode(mode)
+              setWriteMode(mode)
+            }}
             rate={rate}
             label={(label) => session?.change(selected, { label })}
-            importNow={importNow}
             stats={stats}
             filter={filter}
             change={changeFilter}
@@ -724,9 +761,19 @@ function App() {
       {settings !== null && (
         <Settings
           initialTab={settings}
+          loading={loading}
+          cachePath={cachePath}
+          apply={async (next) => {
+            await configure(next)
+            persist('loading', next)
+            setLoading(next)
+            showSettings(null)
+          }}
           updates={updates}
           theme={theme}
           setTheme={setTheme}
+          textScale={textScale}
+          setTextScale={setTextScale}
           plugins={boot.plugins}
           errors={boot.errors}
           enabled={enabled}
@@ -743,9 +790,8 @@ function App() {
           showNames={names}
           setNames={setNames}
           clear={async () => {
-            resetFrames()
+            clearFrames()
             await invoke('clear_cache')
-            announce(t('已清理本地缓存'))
           }}
         />
       )}
