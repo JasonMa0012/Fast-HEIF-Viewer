@@ -425,7 +425,8 @@ impl Store {
         }
         let mut guard = p.scan.lock().unwrap();
         let entry = guard.get_or_insert_with(|| {
-            let file = format!("{}.json", p.key);
+            // Retire metadata records without content samples, keeping pixel previews.
+            let file = format!("{:x}.json", Sha256::digest(format!("scan-v5|{}", p.key)));
             if let Some(cached) = self
                 .cache
                 .get(&file, 4 * 1024 * 1024)

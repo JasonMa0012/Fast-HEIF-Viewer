@@ -189,6 +189,12 @@ export class Session {
   }
   private receive(item: ReadSummary) {
     const p = this.album.entries[item.id]
+    // Migrate v0.2 display preferences only. Retries always require the full revision.
+    const legacy = this.cleared.get(p.name)
+    if (legacy?.length === 64 && item.revision?.startsWith(legacy + '.')) {
+      this.cleared.set(p.name, item.revision)
+      persist(this.clearedKey, Object.fromEntries(this.cleared))
+    }
     const side = item.sidecarValues
     if (side) this.paired.set(item.id, item)
     else this.paired.delete(item.id)

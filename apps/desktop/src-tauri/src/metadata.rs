@@ -315,15 +315,34 @@ fn snapshot(
     let mut original = open(path, editing).map_err(io)?;
     let mut hash = Sha256::new();
     let size = digest(&original, &mut hash)?;
-    let embedded = if let Some((offset, len)) = xmp {
-        if len == 0 || len > MAX_XMP || offset > size || size - offset < len {
-            return Err("无效的内嵌 XMP 范围".into());
-        }
-        let mut data = vec![0; len as usize];
-        original.seek(SeekFrom::Start(offset)).map_err(io)?;
-        original.read_exact(&mut data).map_err(io)?;
+    let (offset, len) = xmp.unwrap_or_default();
+    if xmp.is_some() && (len == 0 || len > MAX_XMP || offset > size || size - offset < len) {
+        return Err("无效的内嵌 XMP 范围".into());
+    }
+    // Copies can share size, timestamps and even the entire XMP packet. Read
+    // adjacent bytes (often EXIF) in the same I/O, or the header without XMP.
+    const SAMPLE: u64 = 16 * 1024;
+    let (start, end) = if size <= 2 * SAMPLE {
+        (0, size)
+    } else {
+        (
+            offset.saturating_sub(SAMPLE),
+            (offset + len).saturating_add(SAMPLE).min(size),
+        )
+    };
+    let mut data = vec![0; (end - start) as usize];
+    original.seek(SeekFrom::Start(start)).map_err(io)?;
+    original.read_exact(&mut data).map_err(io)?;
+    let first = (offset - start) as usize;
+    let last = first + len as usize;
+    let mut sample = Sha256::new();
+    sample.update(&data[..first]);
+    sample.update(&data[last..]);
+    let embedded = if xmp.is_some() {
         hash.update(offset.to_le_bytes());
         hash.update(len.to_le_bytes());
+        data.copy_within(first..last, 0);
+        data.truncate(len as usize);
         hash.update(&data);
         Some(Xmp::new(data)?)
     } else {
@@ -405,7 +424,7 @@ fn snapshot(
         source: source.into(),
         has_sidecar: side.is_some(),
         problem,
-        revision: format!("{:x}", hash.finalize()),
+        revision: format!("{:x}.{:x}", hash.finalize(), sample.finalize()),
         original: original_star,
         embedded_rating: embedded.as_ref().map(|e| e.packet.rating_state()),
         sidecar_rating: side.map(Packet::rating_state),

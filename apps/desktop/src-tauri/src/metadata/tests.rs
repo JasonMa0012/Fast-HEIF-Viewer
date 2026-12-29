@@ -69,6 +69,43 @@ fn undo_preserves_missing_rejected_and_explicit_zero_ratings() {
 }
 
 #[test]
+fn replacement_with_identical_times_size_and_xmp_rejects_stale_edit() {
+    let dir = tempdir().unwrap();
+    let packet = raw(0);
+    for (name, prefix, embedded) in [
+        ("small.HIF", 14_519, true),
+        ("large.HIF", 80_000, true),
+        ("raw.CR3", 4096, false),
+    ] {
+        let path = dir.path().join(name);
+        let mut bytes = vec![0; prefix];
+        let region = embedded.then_some((prefix as u64, packet.len() as u64));
+        if embedded {
+            bytes.extend_from_slice(packet.as_bytes());
+        }
+        fs::write(&path, &bytes).unwrap();
+        let stamp = fs::metadata(&path).unwrap().modified().unwrap();
+        let before = load(&path, region, true).unwrap();
+        bytes[prefix - 26] = 1;
+        fs::write(&path, &bytes).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(stamp))
+            .unwrap();
+        let after = load(&path, region, true).unwrap();
+        assert_eq!(before.revision()[..64], after.revision()[..64]);
+        assert_ne!(before.revision(), after.revision());
+        let mode = if embedded { Original } else { Sidecar };
+        let err = write(&path, region, true, &before, Some(2), mode).unwrap_err();
+        assert!(err.contains("外部修改"), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert!(!path.with_extension("xmp").exists());
+    }
+}
+
+#[test]
 fn recheck_shared_sidecar_after_raw_sibling_arrives() {
     let dir = tempdir().unwrap();
     let p = dir.path().join("A.HIF");

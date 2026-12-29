@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, copyFile, readFile, writeFile, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, copyFile, readFile, writeFile, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -38,6 +38,10 @@ let view
 try {
   await mkdir(dir)
   for (const name of fixture) await copyFile(path.join(samples, name), tempFile(name))
+  const replaced = tempFile('IMG_03.HIF')
+  const stamp = new Date('2024-01-02T03:04:05Z')
+  await utimes(replaced, stamp, stamp)
+  const beforeReplacement = await stat(replaced)
   // This instrumented external editor receives the same Windows argv as HIFtoACR.
   // No photo conversion or Photoshop automation takes place in the regression test.
   const source = path.join(root, 'capture.cs')
@@ -414,7 +418,6 @@ try {
   await settled()
   assert.equal(await xmp('IMG_02.HIF'), '3')
   report('Read-only denial, no automatic retry on restart, explicit retry and theme persistence')
-  const replaced = tempFile('IMG_03.HIF')
   await click(tile(2))
   await wait('document.querySelector(".status-name").textContent==="IMG_03.HIF"')
   execFileSync(attrib, ['+R', replaced], { windowsHide: true })
@@ -424,7 +427,13 @@ try {
   } finally {
     execFileSync(attrib, ['-R', replaced], { windowsHide: true })
   }
-  await copyFile(path.join(samples, 'IMG_04.HIF'), replaced)
+  // Simulate a replacement that retains the file identity, size, timestamps and XMP.
+  await writeFile(replaced, await readFile(path.join(samples, 'IMG_04.HIF')))
+  await utimes(replaced, stamp, stamp)
+  const afterReplacement = await stat(replaced)
+  for (const key of ['size', 'mtimeMs', 'birthtimeMs']) {
+    assert.equal(afterReplacement[key], beforeReplacement[key])
+  }
   await refresh()
   await click('[data-action=failures]')
   await click('[role=dialog] .primary')

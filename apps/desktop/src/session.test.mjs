@@ -96,6 +96,20 @@ test('Explicit zero overrides legacy sidecar stars only for the same versions in
   assert.equal((await open('original')).album.entries[0].rating, 4)
 })
 
+test('Upgrade preserves a cleared rating only for the first matching content sample', async () => {
+  const old = 'a'.repeat(64)
+  const summary = { id: 0, revision: old, rating: 4, originalRating: 0, sidecarValues: { rating: 4 } }
+  const { open, writes } = fixture(summary)
+  const session = await open('original')
+  session.rate([0], 0)
+  await session.whenSaved()
+  summary.revision = old + '.' + 'b'.repeat(64)
+  assert.equal((await open('original')).album.entries[0].rating, 0)
+  summary.revision = old + '.' + 'c'.repeat(64)
+  assert.equal((await open('original')).album.entries[0].rating, 4)
+  assert.equal(writes.length, 1)
+})
+
 test('A failed sidecar edit cannot be retried against the original after restart', async () => {
   const { open, writes } = fixture({ id: 0, revision: 'a', rating: 1, originalRating: 1 })
   const s = await open('sidecar')
