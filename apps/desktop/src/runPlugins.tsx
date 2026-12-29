@@ -15,6 +15,14 @@ export type RunPlugin = {
 }
 
 // Built-ins are independent of the user's removable EXE list and decoder DLLs.
+export const explorer: RunPlugin = {
+  id: 'explorer',
+  name: '使用资源管理器打开',
+  icon: <FolderSearch />,
+  accepts: () => true,
+  run: (selection) => invoke('reveal_files', selection),
+}
+
 export const runPlugins: RunPlugin[] = [
   {
     id: 'photoshop',
@@ -30,13 +38,7 @@ export const runPlugins: RunPlugin[] = [
     accepts: (p) => p.image && (p.raw || /\.(hif|hei[cf]|jpe?g|jpe|jfif|tiff?|jxl|avif)$/i.test(p.name)),
     run: (selection, convertHif) => invoke('open_camera_raw', { ...selection, convertHif }),
   },
-  {
-    id: 'explorer',
-    name: '使用资源管理器打开',
-    icon: <FolderSearch />,
-    accepts: () => true,
-    run: (selection) => invoke('reveal_files', selection),
-  },
+  explorer,
 ]
 
 export type Conversion = { count: number; proceed: () => void }

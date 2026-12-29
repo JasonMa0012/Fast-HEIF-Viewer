@@ -28,7 +28,14 @@ try {
       throw new Error('Waiting for ' + expr, { cause })
     })
   const select = 'select[data-setting=text-scale]'
+  // Fractional Windows DPI can leave a small rounding error in CDP's emulated ratio.
+  const ratio = (target) => `Math.abs(devicePixelRatio-${target}) < 0.0001`
+  const interfaceScale = 'select[data-setting=ui-scale]'
   const query = (s) => 'document.querySelector(' + JSON.stringify(s) + ')'
+  const setScale = async (selector, percent) =>
+    e(
+      `(()=>{const el=${query(selector)};el.value='${percent}';el.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+    )
   const click = async (s) => {
     await wait('!!' + query(s))
     await e(query(s) + '.click()')
@@ -81,6 +88,7 @@ try {
   await click('[data-theme-choice=light]')
   await wait('document.documentElement.dataset.theme==="light"')
   assert.equal(await e(query(select) + '.value'), '100')
+  assert.equal(await e(query(interfaceScale) + '.value'), '100')
   await click('.dialog-title button')
   await e(
     'document.querySelectorAll(".tile")[1].dispatchEvent(new MouseEvent("click",{bubbles:true,ctrlKey:true}))',
@@ -139,9 +147,7 @@ try {
   await saved(110)
   await click('[data-action=settings]')
   await wait(query(select) + '.value==="110"')
-  await e(
-    `(()=>{const el=${query(select)};el.value='150';el.dispatchEvent(new Event('change',{bubbles:true}))})()`,
-  )
+  await setScale(select, 150)
   await saved(150)
   await command('Page.reload')
   await wait(ready)
@@ -155,10 +161,32 @@ try {
   await wait(query(select) + '.value==="150"')
   await shot('settings')
   await checkWidth('.dialog,.settings-tabs,.settings-row,.segmented')
+  await setScale(interfaceScale, 150)
+  await wait(ratio(1.5) + ' && innerWidth<535 && localStorage.getItem("fhv.ui-scale")==="150"')
+  assert.equal(await e(query(select) + '.value'), '150')
+  await shot('scaled-settings')
+  await checkWidth('.dialog,.settings-tabs,.settings-row,.segmented')
   await click('.dialog-title button')
+  await shot('scaled-grid')
+  await checkWidth('.titlebar,footer,.section-caption,.section-body,.write-mode,.totals,.hist-stats')
+  assert.ok(await e('document.querySelector(".grid-scroll").clientWidth>150'))
   await key('Digit0', '0', 48)
   await saved(100)
+  assert.ok(await e(ratio(1.5)))
+  await click('[data-action=settings]')
+  await setScale(interfaceScale, 75)
+  await wait(ratio(0.75) + ' && innerWidth>1060')
+  await setScale(interfaceScale, 125)
+  await wait(ratio(1.25) + ' && localStorage.getItem("fhv.ui-scale")==="125"')
+  await command('Page.reload')
+  await wait(ready)
+  await wait(ratio(1.25))
+  await click('[data-action=settings]')
+  await wait(query(interfaceScale) + '.value==="125"')
+  assert.equal(await e(query(select) + '.value'), '100')
+  await click('.dialog-title button')
   console.log('PASS text shortcuts, keypad, settings persistence and 800 × 600 at maximum text size')
+  console.log('PASS independent interface and text scaling, including reset and reload')
 
   // Use non-integer display scaling so page zoom cannot masquerade as text sizing.
   await command('Emulation.setDeviceMetricsOverride', {
@@ -167,21 +195,21 @@ try {
     deviceScaleFactor: 1.5,
     mobile: false,
   })
-  await wait('devicePixelRatio===1.5')
+  await wait(ratio(1.875))
   await key('Space', ' ', 32, 0)
   await click('.loupe-controls .button')
   await wait('!!' + query('.loupe[data-zoom=true] .picture[data-state=ready] canvas[data-edge="0"]'))
   const dimensions = () =>
     e(`(()=>{
     const c=document.querySelector('.loupe canvas'), r=c.getBoundingClientRect()
-    return [devicePixelRatio,c.width,c.height,Math.round(r.width*devicePixelRatio),Math.round(r.height*devicePixelRatio)]
+    return [c.width,c.height,Math.round(r.width*devicePixelRatio),Math.round(r.height*devicePixelRatio)]
   })()`)
-  const expected = [1.5, 480, 320, 480, 320]
+  const expected = [480, 320, 480, 320]
   assert.deepEqual(await dimensions(), expected)
   await key('Equal', '+', 187, 10)
   await saved(110)
   assert.deepEqual(await dimensions(), expected)
-  console.log('PASS 1:1 image pixels unchanged by text scaling')
+  console.log('PASS 1:1 image pixels at 150% display scale, 125% interface scale and two text sizes')
 } finally {
   await view?.close()
   await recycleFixture(root)

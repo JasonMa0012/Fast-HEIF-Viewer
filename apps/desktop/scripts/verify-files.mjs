@@ -159,9 +159,9 @@ try {
     window.runRequests=[]
     window.fetch=async (url,options)=>{
       const cmd=String(url).split('/').pop()
-      if(!['open_photoshop','open_camera_raw','reveal_files'].includes(cmd))return old(url,options)
-      const { ids, convertHif } = JSON.parse(options.body)
-      window.runRequests.push([cmd, ids, convertHif ?? null])
+      if(!['open_photoshop','open_camera_raw','reveal_files','open_folder_in_explorer'].includes(cmd))return old(url,options)
+      const { ids, path, convertHif } = JSON.parse(options.body)
+      window.runRequests.push([cmd, ids ?? path, convertHif ?? null])
       return Response.json(true,{headers:{'Tauri-Response':'ok'}})
     }
   })()`)
@@ -197,9 +197,35 @@ try {
     'PASS Run menu plugin order, multi-selection dispatch, text eligibility and Camera Raw cancellation',
   )
   const folder = '.tree .tree-name[title=' + JSON.stringify(dest) + ']'
+  const reveal = '.popup:not(.submenu) > [data-action=reveal][title="在资源管理器中查看"]'
+  await click(hif, 'right')
+  await click(reveal)
+  await click(picture, 'right')
+  await click(reveal)
+  const gap = await e(`(()=>{
+    const b=document.querySelector('.grid-scroll').getBoundingClientRect()
+    return {x:b.left+3,y:b.top+3}
+  })()`)
+  await mouse('mousePressed', gap, 'right')
+  await mouse('mouseReleased', gap, 'right')
+  await click(reveal)
+  await click(folder, 'right')
+  await click(reveal)
   await click(folder, 'right')
   await click('.popup [title="添加到收藏夹"]')
   await wait('!!document.querySelector(".favorites .tree-name")')
+  await click('.favorites .tree-name', 'right')
+  await click(reveal)
+  await wait('window.runRequests.length >= 8')
+  assert.deepEqual(await e('window.runRequests.slice(3)'), [
+    ['reveal_files', [1, 2], null],
+    ['reveal_files', [0], null],
+    ['open_folder_in_explorer', album, null],
+    ['open_folder_in_explorer', dest, null],
+    ['open_folder_in_explorer', dest, null],
+  ])
+  assert.equal(await e(el('.tree .nav-item.active') + '.dataset.folder'), album)
+  console.log('PASS File Explorer from the grid selection, empty grid space, folder tree and favorites')
   await click('[data-write=sidecar]')
   await wait('document.querySelector("[data-write=sidecar]").ariaPressed==="true"')
   if (haveRaw) {

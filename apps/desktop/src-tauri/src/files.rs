@@ -186,6 +186,15 @@ pub async fn reveal_files(store: Shared<'_>, album: u64, ids: Vec<usize>) -> Res
 }
 
 #[tauri::command]
+pub async fn open_folder_in_explorer(path: PathBuf) -> Result<(), String> {
+    worker(move || {
+        directory(&path)?;
+        shell::open_folder(&path)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn copy_files(
     window: WebviewWindow,
     store: Shared<'_>,

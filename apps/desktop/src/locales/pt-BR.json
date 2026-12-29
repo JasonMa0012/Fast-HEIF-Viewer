@@ -222,6 +222,7 @@
   "使用 PS 打开": "Abrir no Photoshop",
   "使用 PS Camera Raw 打开": "Abrir no Camera Raw do Photoshop",
   "使用资源管理器打开": "Abrir no Explorador de Arquivos",
+  "在资源管理器中查看": "Mostrar no Explorador de Arquivos",
   "用 Camera Raw 打开 HIF": "Abrir HIF no Camera Raw",
   "逐张处理，保留原片。已有副本的像素不匹配时会停止。取消编辑会保留已生成的副本，并停止处理剩余照片。": "As fotos são processadas uma a uma e os originais são preservados. O processo para se os pixels de uma cópia existente não coincidirem. Cancelar a edição mantém as cópias já criadas e interrompe o processamento das demais fotos.",
   "继续打开": "Continuar abrindo",
@@ -356,5 +357,6 @@
   "自动调节加载": "Ajuste automático do carregamento",
   "根据加载耗时和滚动速度调整并行数与预加载张数。": "Ajusta as tarefas simultâneas e o pré-carregamento conforme o tempo de carga e a velocidade de rolagem.",
   "网格预加载上限": "Limite de pré-carga na grade",
-  "单图预加载上限": "Limite de pré-carga individual"
+  "单图预加载上限": "Limite de pré-carga individual",
+  "界面缩放": "Escala da interface"
 }

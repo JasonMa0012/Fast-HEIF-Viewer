@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent 
 import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
   Aperture,
@@ -32,7 +33,10 @@ import {
   canImport,
   ratingKey,
   selection,
+  gridSelection,
   visibleIndices,
+  type PhotoSelection,
+  type Row,
   type Album,
   type Editor,
   type Theme,
@@ -40,7 +44,7 @@ import {
   type Filter,
 } from './model'
 import { Grid, Loupe } from './Viewer'
-import { textScalePreference, textScaleShortcut } from './textScale'
+import { textScalePreference, textScaleShortcut, uiScalePreference } from './textScale'
 import type { Display } from './Picture'
 import { Settings, Failures } from './Panels'
 import { UpdateNotice, useUpdates } from './Updates'
@@ -89,16 +93,34 @@ const qualities: Record<Quality, string> = {
   fit: '适屏高清',
   original: '原尺寸',
 }
-const noSelection = { picked: [] as number[], focus: -1, anchor: -1 }
+const noSelection: PhotoSelection = { picked: [], focus: -1, anchor: -1 }
 const one = (n: number) => (n < 0 ? noSelection : { picked: [n], focus: n, anchor: n })
 function App() {
   useLanguage()
   const [theme, setTheme] = usePreference<Theme>('theme', 'system')
   const [storedScale, setTextScale] = usePreference('text-scale', 100)
   const textScale = textScalePreference(storedScale)
+  const [storedUI, setUIScale] = usePreference('ui-scale', 100)
+  const uiScale = uiScalePreference(storedUI)
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--text-scale', String(textScale / 100))
   }, [textScale])
+  useLayoutEffect(() => {
+    // WebView zoom keeps pointer coordinates, media queries and devicePixelRatio
+    // in sync. The photo viewer uses that pixel ratio for 1:1 crops.
+    let active = true
+    void getCurrentWebview()
+      .setZoom(uiScale / 100)
+      .catch((error) => {
+        if (active && uiScale !== 100) {
+          setUIScale(100)
+          announce(errorText(error))
+        }
+      })
+    return () => {
+      active = false
+    }
+  }, [uiScale])
   const [quality, setQuality] = usePreference<Quality>('quality', 'auto')
   const [height, setHeight] = usePreference('row-height', 234)
   const [enabled, setEnabled] = usePreference('plugins', true)
@@ -122,6 +144,7 @@ function App() {
   const [popup, setPopup] = useState<Popup | null>(null)
   const [filter, setFilter] = useState<Filter>(all)
   const [chosen, setChosen] = useState(noSelection)
+  const gridRows = useRef<Row[]>(null)
   const [loupe, setLoupe] = useState(false)
   const [goTo, scrollToFocus] = useState(0)
   const [conversion, confirmConversion] = useState<Conversion | null>(null)
@@ -324,7 +347,7 @@ function App() {
     e.preventDefault()
     if (files.locked.current || busy) return
     if (!selected.includes(id)) setChosen(one(id))
-    else if (id !== focus) setChosen({ ...chosen, focus: id })
+    else if (id !== focus) setChosen({ ...chosen, focus: id, column: undefined })
     menu('actions', e.clientX, e.clientY)
   }
   const previous = useRef<number[]>([])
@@ -421,6 +444,7 @@ function App() {
       if (
         e.target instanceof HTMLSelectElement ||
         e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
         settings !== null ||
         files.working ||
         errors ||
@@ -458,6 +482,18 @@ function App() {
         setChosen({ ...chosen, picked: order })
         return
       }
+      if (
+        !loupe &&
+        !e.metaKey &&
+        (!e.ctrlKey || e.shiftKey) &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.code)
+      ) {
+        e.preventDefault()
+        const rows = gridRows.current ?? []
+        setChosen((prev) => gridSelection(order, rows, prev, e.code, e.shiftKey, e.ctrlKey))
+        scrollToFocus((x) => x + 1)
+        return
+      }
       if (e.ctrlKey || e.metaKey) return
       const rating = ratingKey(e.code)
       if (rating !== null) {
@@ -485,34 +521,13 @@ function App() {
           if (!e.repeat) view(!loupe)
           break
         case 'ArrowRight':
+        case 'ArrowDown':
           step(1)
           break
         case 'ArrowLeft':
+        case 'ArrowUp':
           step(-1)
           break
-        case 'ArrowUp':
-        case 'ArrowDown': {
-          const dir = e.code === 'ArrowUp' ? -1 : 1
-          const items = [...document.querySelectorAll<HTMLElement>('.tile')]
-          const here = items.find((n) => Number(n.dataset.index) === focus)
-          if (!here || loupe) {
-            step(dir)
-            break
-          }
-          const center = (n: HTMLElement) => n.offsetLeft + n.offsetWidth / 2
-          const next = items
-            .filter((n) => (n.offsetTop - here.offsetTop) * dir > 0)
-            .sort(
-              (a, b) =>
-                (a.offsetTop - b.offsetTop) * dir ||
-                Math.abs(center(a) - center(here)) - Math.abs(center(b) - center(here)),
-            )[0]
-          if (next) {
-            setChosen(one(Number(next.dataset.index)))
-            scrollToFocus((x) => x + 1)
-          }
-          break
-        }
         case 'KeyR':
           if (!e.repeat) void launch()
           break
@@ -609,6 +624,7 @@ function App() {
           {album && session ? (
             <Grid
               {...controls}
+              rowsRef={gridRows}
               key={album.id}
               selected={selected}
               height={height}
@@ -774,6 +790,8 @@ function App() {
           setTheme={setTheme}
           textScale={textScale}
           setTextScale={setTextScale}
+          uiScale={uiScale}
+          setUIScale={setUIScale}
           plugins={boot.plugins}
           errors={boot.errors}
           enabled={enabled}

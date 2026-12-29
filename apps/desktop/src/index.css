@@ -459,6 +459,10 @@ footer,
     inset 0 0 0 4px var(--selection),
     inset 0 0 0 5px #24091bdf;
 }
+.grid-scroll[data-multiple='true'] .tile.focused[aria-selected='true']::after {
+  outline: 1px solid white;
+  outline-offset: -6px;
+}
 :root[data-theme='light'] .tile[aria-selected='true'] {
   box-shadow: 0 0 0 1px #89183f;
 }
@@ -574,6 +578,7 @@ footer,
 .welcome {
   padding: 30px;
   overflow: auto;
+  justify-content: safe center;
 }
 .welcome-logo {
   width: 86px;
@@ -757,6 +762,10 @@ hr {
 }
 .dialog-title {
   justify-content: space-between;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
   padding: 10px 16px 4px 20px;
   font-size: calc(17px * var(--text-scale));
   font-weight: 600;
@@ -805,6 +814,7 @@ hr {
   justify-content: space-between;
   gap: 10px;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 .settings-row select {
   min-height: 30px;
@@ -1410,6 +1420,54 @@ dl div {
   }
   .hist-stats {
     font-size: var(--text-tiny);
+  }
+}
+/* At high interface scales even a normal Windows window may have fewer
+   than 700 logical pixels. Keep the grid accessible with both panels open. */
+@media (max-width: 700px) {
+  .workspace:has(.inspector) .folders {
+    width: min(28vw, 180px);
+  }
+  .workspace:has(.folders) .inspector {
+    width: min(37vw, 220px);
+  }
+  .section-caption > button:first-child {
+    gap: 3px;
+    padding-inline: 2px;
+  }
+  .rate-body,
+  .hist .section-body {
+    padding-inline: 6px;
+  }
+  .settings-row:has(.segmented) {
+    flex-wrap: wrap;
+    padding-block: 7px;
+  }
+  .settings-row select {
+    min-width: min(130px, 48%);
+  }
+  .brand b {
+    display: none;
+  }
+  .update-notice,
+  .update-notice button:first-child {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    justify-content: flex-start;
+  }
+  .welcome {
+    padding: 14px;
+  }
+  .welcome h1 {
+    font-size: min(1.6rem, 6vw);
+  }
+  .loupe-controls {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .loupe-controls .filename {
+    flex: 1;
   }
 }
 @media (max-height: 680px) {

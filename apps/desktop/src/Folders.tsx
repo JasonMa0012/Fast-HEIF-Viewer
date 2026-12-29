@@ -142,7 +142,9 @@ function Tree({ album, saved, navigate, menu, refresh }: Omit<Props, 'photo' | '
       <div key={key}>
         <div
           className={'nav-item' + (active ? ' active' : '')}
-          style={{ paddingLeft: favorite ? 8 : Math.min(66, depth * 13) + 1 }}
+          style={{
+            paddingLeft: favorite ? 8 : `min(${Math.min(66, depth * 13) + 1}px, ${Math.min(5, depth) * 5}%)`,
+          }}
           data-folder={dir}
           onContextMenu={(e) => menu(dir, e)}
         >

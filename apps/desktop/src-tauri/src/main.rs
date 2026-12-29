@@ -237,6 +237,7 @@ fn main() {
             files::create_folder,
             files::recycle_files,
             files::reveal_files,
+            files::open_folder_in_explorer,
             files::photoshop::open_photoshop,
             files::photoshop::open_camera_raw,
             files::copy_files,

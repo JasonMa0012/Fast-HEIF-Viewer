@@ -54,6 +54,13 @@ export function useFileActions({ album, session, ids, busy, refresh, announce, c
       setWorking(false)
     }
   }
+  async function revealFolder(path: string) {
+    try {
+      await invoke('open_folder_in_explorer', { path })
+    } catch (e) {
+      announce(errorText(e))
+    }
+  }
   function clipboard(cut: boolean) {
     if (!album || !ids.length) return
     void run(async () => {
@@ -255,6 +262,7 @@ export function useFileActions({ album, session, ids, busy, refresh, announce, c
   const dialog = prompt && <FileDialog prompt={prompt} submit={submit} close={() => setPrompt(undefined)} />
   return {
     ask,
+    revealFolder,
     clipboard,
     paste,
     destination,

@@ -198,6 +198,8 @@ export function visibleIndices(items: Photo[], filter: Filter, now = new Date())
   return out
 }
 
+export type PhotoSelection = { picked: number[]; focus: number; anchor: number; column?: number }
+
 export function selection(
   order: number[],
   picked: number[],
@@ -217,6 +219,51 @@ export function selection(
     return { picked: next, anchor: id, focus: next.includes(id) ? id : (next.at(-1) ?? id) }
   }
   return { picked: [id], anchor: id, focus: id }
+}
+
+export function gridSelection(
+  order: number[],
+  rows: Row[],
+  current: PhotoSelection,
+  key: string,
+  extend: boolean,
+  additive: boolean,
+): PhotoSelection {
+  const { focus, picked, anchor } = current
+  let target: number | undefined
+  let column: number | undefined
+  switch (key) {
+    case 'Home':
+      target = order[0]
+      break
+    case 'End':
+      target = order.at(-1)
+      break
+    case 'ArrowLeft':
+    case 'ArrowRight': {
+      const index = order.indexOf(focus) + (key === 'ArrowLeft' ? -1 : 1)
+      target = order[Math.max(0, Math.min(order.length - 1, index))]
+      break
+    }
+    case 'ArrowUp':
+    case 'ArrowDown': {
+      // Use the complete layout, including rows outside the virtualized viewport.
+      // Keep the original column so reversing across a wider tile returns to the anchor.
+      const index = rows.findIndex((row) => row.tiles.some((tile) => tile.id === focus))
+      const next = rows[index + (key === 'ArrowUp' ? -1 : 1)]
+      if (index < 0 || !next) return current
+      const center = (tile: Tile) => tile.x + tile.w / 2
+      const x = current.column ?? center(rows[index].tiles.find((tile) => tile.id === focus)!)
+      column = x
+      const distance = (tile: Tile) => Math.abs(center(tile) - x)
+      target = next.tiles.reduce((a, b) => (distance(a) <= distance(b) ? a : b)).id
+      break
+    }
+  }
+  if (target === undefined) return current
+  const start = order.includes(anchor) ? anchor : focus
+  const next = selection(order, picked, start, target, extend, additive && extend)
+  return column === undefined ? next : { ...next, column }
 }
 
 // Row height is determined by the sum of the actual aspect ratios. Keep the

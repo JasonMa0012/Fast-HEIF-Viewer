@@ -1,6 +1,6 @@
 import { t, setLanguage, useLanguage, errorText } from './i18n'
 import { languages } from './locale'
-import { textScales } from './textScale'
+import { textScales, uiScales } from './textScale'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import {
@@ -136,6 +136,8 @@ type SettingsProps = {
   setTheme: (v: Theme) => void
   textScale: number
   setTextScale: (v: number) => void
+  uiScale: number
+  setUIScale: (v: number) => void
   enabled: boolean
   setEnabled: (v: boolean) => void
   plugins: string[]
@@ -209,6 +211,21 @@ export function Settings(p: SettingsProps) {
               ))}
             </div>
           </div>
+          <label className="settings-row">
+            <span>{t('界面缩放')}</span>
+            <select
+              data-setting="ui-scale"
+              aria-label={t('界面缩放')}
+              value={p.uiScale}
+              onChange={(e) => p.setUIScale(Number(e.target.value))}
+            >
+              {uiScales.map((scale) => (
+                <option key={scale} value={scale}>
+                  {scale}%
+                </option>
+              ))}
+            </select>
+          </label>
           <label className="settings-row">
             <span>
               {t('文字大小')} <kbd>Ctrl +</kbd> <kbd>Ctrl −</kbd> <kbd>Ctrl 0</kbd>

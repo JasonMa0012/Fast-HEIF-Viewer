@@ -1,6 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { textScalePreference, textScaleShortcut, textScales } from './textScale.ts'
+import {
+  textScalePreference,
+  textScaleShortcut,
+  textScales,
+  uiScales,
+  uiScalePreference,
+} from './textScale.ts'
+
+test('UI zoom preferences allow display scale presets independently of text size', () => {
+  for (const n of uiScales) assert.equal(uiScalePreference(n), n)
+  assert.equal(uiScalePreference(125), 125)
+  assert.equal(textScalePreference(125), 100)
+  for (const invalid of [0, null, '125', -1, 1000, NaN]) assert.equal(uiScalePreference(invalid), 100)
+})
 
 test('keyboard steps match the settings options and consume shortcuts even at the limits', () => {
   for (const [index, value] of textScales.entries()) {

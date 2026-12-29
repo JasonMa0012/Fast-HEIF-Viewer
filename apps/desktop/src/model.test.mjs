@@ -11,6 +11,7 @@ import {
   visibleRows,
   visibleIndices,
   selection,
+  gridSelection,
   qualityEdge,
   cropAt,
   ratingKey,
@@ -52,6 +53,52 @@ test('Windows range and additive selection use filtered order', () => {
   assert.deepEqual(selection(order, [4], 4, 9, true, false).picked, [4, 7, 9])
   assert.deepEqual(selection(order, [1, 4], 4, 7, true, true).picked, [1, 4, 7])
   assert.deepEqual(selection(order, [4, 7], 4, 4, false, true).picked, [7])
+})
+test('Shift navigation extends, shrinks and crosses the fixed anchor in filtered order', () => {
+  const order = [35, 21, 13, 5, 2]
+  let state = selection(order, [], -1, 13, false, false)
+  const move = (key, shift = true, ctrl = false) => {
+    state = gridSelection(order, [], state, key, shift, ctrl)
+    return state.picked
+  }
+  assert.deepEqual(move('ArrowRight'), [13, 5])
+  assert.deepEqual(move('ArrowRight'), [13, 5, 2])
+  assert.deepEqual(move('ArrowRight'), [13, 5, 2])
+  assert.deepEqual(move('ArrowLeft'), [13, 5])
+  assert.deepEqual(move('ArrowLeft'), [13])
+  assert.deepEqual(move('ArrowLeft'), [21, 13])
+  assert.deepEqual(move('Home'), [35, 21, 13])
+  assert.deepEqual(move('End'), [13, 5, 2])
+  assert.equal(state.anchor, 13)
+  assert.deepEqual(move('ArrowLeft', false), [5])
+  assert.equal(state.anchor, 5)
+  state = selection(order, state.picked, state.anchor, 35, false, true)
+  assert.deepEqual(move('ArrowRight', true, true), [5, 35, 21])
+  assert.deepEqual(move('ArrowRight'), [35, 21, 13])
+})
+test('Vertical Shift navigation preserves the column through uneven and virtualized rows', () => {
+  const order = [9, 7, 6, 5, 3, 0]
+  const items = []
+  order.forEach((id, i) => (items[id] = { width: [50, 50, 100, 200, 70, 130][i], height: 100 }))
+  const { rows } = layout(order, items, 200, 100, 0)
+  assert.deepEqual(
+    rows.map((row) => row.tiles.length),
+    [3, 1, 2],
+  )
+  const start = selection(order, [], -1, 9, false, false)
+  const move = (state, key) => gridSelection(order, rows, state, key, true, false)
+  const middle = move(start, 'ArrowDown')
+  assert.deepEqual(middle.picked, [9, 7, 6, 5])
+  const last = move(middle, 'ArrowDown')
+  assert.equal(last.focus, 3)
+  assert.equal(move(last, 'ArrowDown'), last)
+  const back = move(move(last, 'ArrowUp'), 'ArrowUp')
+  assert.deepEqual(back.picked, [9])
+  assert.equal(back.focus, 9)
+  assert.equal(move(back, 'ArrowUp'), back)
+  const alone = gridSelection(order, rows, middle, 'ArrowDown', false, false)
+  assert.deepEqual(alone.picked, [3])
+  assert.equal(alone.anchor, 3)
 })
 test('Quality and 1:1 coordinates handle portrait edges and large screens', () => {
   assert.equal(qualityEdge('auto', 500), 800)

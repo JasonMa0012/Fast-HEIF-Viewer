@@ -22,7 +22,8 @@ A portable photo browser for Windows, built for culling Canon HDR PQ HIF files. 
 | --- | --- |
 | Browse | Folder tree, favorites, searchable metadata fields grouped by type, embedded Canon previews and pixel-level zoom. XMP sidecars stay out of the grid and filters |
 | Performance | Concurrency and prefetch depth adapt to load times and scrolling speed. **Settings → Performance & cache** offers manual controls, drive limits, a memory budget and disk cache options. Previews and indexes default to the system temporary folder |
-| Text size | Use Ctrl +/− or **Settings → General** to adjust text from 80% to 150%. Ctrl 0 restores 100% without changing the photo zoom |
+| Interface | Set interface scale (75–150%) and text size (80–150%) separately in **Settings → General**. Ctrl +/− adjusts text and Ctrl 0 resets text size. Photos retain pixel accuracy in 1:1 view |
+| Selection | Hold Shift and use the arrow keys to extend or shrink a selection. Right-click selected photos, a folder or empty grid space and choose **Show in File Explorer** |
 | Cull | RGB histogram with a numbered axis and a separate logarithmic highlight range for HDR previews, ratings, five color labels, file types, orientation and camera filters |
 | Organize | Drag to Explorer or another app. Drop on a folder inside the viewer to choose copy or move, then rename, skip or replace collisions |
 | Edit | Right-click **Run** to reveal files in Explorer, launch Photoshop or open Camera Raw. External editors are optional. HIF to Camera Raw requires a separate HIFtoACR installation and confirmation to create a JXL copy |

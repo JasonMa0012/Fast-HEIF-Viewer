@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import { labels, colorNames, pathKey, type Editor, type Album, type Rotation, type Changes } from './model'
 import { base, join } from './Panels'
-import { runPlugins, type RunPlugin } from './runPlugins'
+import { explorer, runPlugins, type RunPlugin } from './runPlugins'
 import type { useFileActions } from './FileActions'
 
 export type Popup = {
@@ -75,6 +75,16 @@ function entries(p: Props): Items {
   const { popup, editors, album, ids, saved, files, editable } = p
   const dir = popup.dir ?? album?.root
   const favorite = dir && saved.some((v) => pathKey(v) === pathKey(dir))
+  const reveal = {
+    text: t('在资源管理器中查看'),
+    action: 'reveal',
+    icon: explorer.icon,
+    disabled: files.working || (popup.kind === 'actions' ? !album || !ids.length : !dir),
+    run: () => {
+      if (popup.kind === 'actions') p.launch(explorer)
+      else if (dir) void files.revealFolder(dir)
+    },
+  }
   const tools: Items = [
     ...runPlugins.map((plugin) => ({
       text: caption(plugin.name),
@@ -138,13 +148,14 @@ function entries(p: Props): Items {
     case 'folder':
       return [
         { text: t('打开文件夹'), icon: <FolderOpen />, run: () => dir && p.navigate(dir) },
+        reveal,
         add,
         null,
         folder,
         paste,
       ]
     case 'background':
-      return [add, folder, paste, null, reload]
+      return [reveal, add, folder, paste, null, reload]
   }
   const photo = album?.entries[ids[0]]
   function destinations(action: 'copy' | 'move'): Items {
@@ -178,6 +189,7 @@ function entries(p: Props): Items {
   }
   return [
     { text: t('全屏查看'), icon: <Maximize />, key: 'Space', run: p.view, disabled: !photo },
+    reveal,
     {
       text: t('旋转与翻转'),
       icon: <RotateCw />,

@@ -1,4 +1,9 @@
 export const textScales = [80, 90, 100, 110, 120, 130, 140, 150]
+export const uiScales = [75, 80, 90, 100, 110, 120, 125, 130, 140, 150]
+
+export function uiScalePreference(value: number) {
+  return uiScales.includes(value) ? value : 100
+}
 
 export function textScalePreference(value: number) {
   return textScales.includes(value) ? value : 100

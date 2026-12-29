@@ -76,10 +76,11 @@ try {
         })
     }
   }
-  const key = async (code, key, vk, modifiers = 0) => {
-    for (const type of ['keyDown', 'keyUp'])
+  const key = async (code, key, vk, modifiers = 0, presses = 1) => {
+    for (let i = 0; i <= presses; i++)
       await c('Input.dispatchKeyEvent', {
-        type,
+        type: i === presses ? 'keyUp' : 'keyDown',
+        autoRepeat: i > 0 && i < presses,
         code,
         key,
         windowsVirtualKeyCode: vk,
@@ -190,9 +191,41 @@ try {
     if (layout[i][1] === layout[i - 1][1])
       assert.ok(Math.abs(layout[i][0] - layout[i - 1][0] - layout[i - 1][2] - 5) < 1)
   await shot('rated')
+  const selectionIds = () =>
+    e('[...document.querySelectorAll(".tile[aria-selected=true]")].map(t=>Number(t.dataset.index))')
+  const filtered = await e('[...document.querySelectorAll(".tile")].map(t=>Number(t.dataset.index))')
+  await click(tile(filtered[1]))
+  await key('ArrowRight', 'ArrowRight', 39, 8, 2)
+  assert.deepEqual(await selectionIds(), filtered.slice(1, 4))
+  await key('ArrowLeft', 'ArrowLeft', 37, 8, 3)
+  assert.deepEqual(await selectionIds(), filtered.slice(0, 2))
+  await key('ArrowRight', 'ArrowRight', 39, 8)
+  assert.deepEqual(await selectionIds(), [filtered[1]])
+  await click(tile(filtered[3]), { ctrl: true })
+  await key('ArrowRight', 'ArrowRight', 39, 10)
+  assert.deepEqual(await selectionIds(), [filtered[1], filtered[3], filtered[4]])
+  await key('Home', 'Home', 36)
+  assert.deepEqual(await selectionIds(), [filtered[0]])
+  report('Shift+arrows respect filtered order, auto-repeat, reversal and additive selection')
   await click('[data-filter="1"]')
   await wait('!!document.querySelector(".tile[data-index=\\"0\\"]")')
   await click(tile(0))
+  await key('ArrowDown', 'ArrowDown', 40, 8)
+  const below = await e('Number(document.querySelector(".tile.focused").dataset.index)')
+  assert.ok(below > 0)
+  assert.deepEqual(
+    await selectionIds(),
+    Array.from({ length: below + 1 }, (_, i) => i),
+  )
+  await key('ArrowUp', 'ArrowUp', 38, 8)
+  assert.deepEqual(await selectionIds(), [0])
+  await key('End', 'End', 35, 8)
+  await wait('document.querySelector(".tile.focused")?.dataset.index==="' + (names.length - 1) + '"')
+  assert.ok(await e('document.querySelector("footer").innerText.includes("' + names.length + ' 张已选")'))
+  await key('Home', 'Home', 36, 8)
+  await wait('document.querySelector(".tile.focused")?.dataset.index==="0"')
+  assert.deepEqual(await selectionIds(), [0])
+  report('Vertical Shift selection and Shift+End/Home span virtualized grid rows')
   await click(tile(2), { shift: true })
   assert.equal(await e('document.querySelectorAll(".tile[aria-selected=true]").length'), 3)
   await click(tile(1), { ctrl: true })

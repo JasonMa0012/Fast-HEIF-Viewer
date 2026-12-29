@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use windows::{
-    core::{implement, Ref, Result as WinResult, HRESULT, PCWSTR},
+    core::{implement, w, Ref, Result as WinResult, HRESULT, PCWSTR},
     Win32::{
         Foundation::{E_ABORT, HANDLE},
         Storage::FileSystem::{
@@ -31,10 +31,11 @@ use windows::{
                 Common::ITEMIDLIST, FileOperation, IFileOperation, IFileOperationProgressSink,
                 IFileOperationProgressSink_Impl, ILFindLastID, IShellItem, SHCreateDataObject,
                 SHCreateItemFromParsingName, SHDoDragDrop, SHOpenFolderAndSelectItems,
-                SHParseDisplayName, CFSTR_LOGICALPERFORMEDDROPEFFECT, FOFX_EARLYFAILURE,
-                FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS, FOF_NO_UI,
-                SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+                SHParseDisplayName, ShellExecuteW, CFSTR_LOGICALPERFORMEDDROPEFFECT,
+                FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_NO_CONNECTED_ELEMENTS,
+                FOF_NO_UI, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
             },
+            WindowsAndMessaging::SW_SHOWNORMAL,
         },
     },
 };
@@ -93,6 +94,26 @@ pub(super) fn reveal(root: &Path, sources: &[Source]) -> Result<(), String> {
         SHOpenFolderAndSelectItems(folder, Some(children), 0)
     })
     .map_err(|e| format!("资源管理器定位失败 · {e}"))
+}
+
+// Enter the folder itself. SHOpenFolderAndSelectItems with no children
+// would highlight the directory in its parent instead.
+pub(super) fn open_folder(path: &Path) -> Result<(), String> {
+    let _ole = Ole::enter()?;
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("explore"),
+            PCWSTR(wide(path).as_ptr()),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err(format!("无法访问文件夹 {}", path.display()));
+    }
+    Ok(())
 }
 
 fn data_object(root: &Path, sources: &[Source]) -> WinResult<IDataObject> {

@@ -1,12 +1,14 @@
 import { t, errorText } from './i18n'
 import {
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useState,
   useRef,
   useSyncExternalStore,
   type MouseEvent,
+  type Ref,
 } from 'react'
 import {
   Star,
@@ -29,6 +31,7 @@ import {
   type Album,
   type Quality,
   type Photo,
+  type Row,
 } from './model'
 import { Picture, type Display } from './Picture'
 import { request } from './pixels'
@@ -104,6 +107,7 @@ function prefetch(album: number, hdr: boolean, plan: string) {
   return () => off.forEach((fn) => fn())
 }
 type GridProps = Base & {
+  rowsRef: Ref<Row[]>
   selected: number[]
   height: number
   session: Session
@@ -118,6 +122,7 @@ type GridProps = Base & {
 }
 
 export function Grid({
+  rowsRef,
   album,
   order,
   focus,
@@ -154,6 +159,7 @@ export function Grid({
     () => layout(order, album.entries, w - 16, height, 5),
     [order, album.entries, w, height],
   )
+  useImperativeHandle(rowsRef, () => model.rows, [model])
   const rows = visibleRows(model.rows, top, h, 1)
   const inView = rows
     .filter((r) => r.y + r.h >= top && r.y < top + h)
@@ -245,6 +251,7 @@ export function Grid({
   return (
     <div
       className="grid-scroll"
+      data-multiple={selected.length > 1}
       data-parallel={tuning.parallel}
       data-prefetch={tuning.grid}
       ref={ref}
