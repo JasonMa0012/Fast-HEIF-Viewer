@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { anchored, fit, place, detailRegion, wheelPixels, wheelScale } from './zoom.ts'
+import { anchored, fit, place, detailRegion, gridWheelHeight, wheelPixels, wheelScale } from './zoom.ts'
 
 const b = { width: 8192, height: 5464, w: 2880, h: 1706 }
 test('cursor anchoring and 1:1 physical pixel alignment on high DPI displays', () => {
@@ -34,6 +34,18 @@ test('wheel responds to small deltas, stops at Fit, 1:1 and upper limit', () => 
   assert.equal(wheelPixels(-4, 2), -100)
   const tiny = { ...b, width: 480, height: 320 }
   assert.equal(wheelScale(tiny, 5, -120), fit(tiny).scale)
+})
+test('grid wheel adjusts the slider in both directions and stays within its limits', () => {
+  const larger = gridWheelHeight(234, -100)
+  assert.ok(larger > 234)
+  assert.equal(gridWheelHeight(larger, 100), 234)
+  assert.equal(gridWheelHeight(234, wheelPixels(-1, 2)), larger)
+  assert.ok(gridWheelHeight(234, wheelPixels(1, 1)) < 234)
+  assert.equal(gridWheelHeight(234, 0), 234)
+  assert.equal(gridWheelHeight(234, -0.5), 235)
+  assert.equal(gridWheelHeight(102, 120), 100)
+  assert.equal(gridWheelHeight(545, -120), 550)
+  assert.equal(gridWheelHeight(550, -120), 550)
 })
 test('detail patches follow the image through all rotations, reflections and boundary clamping', () => {
   const v = { w: 250, h: 120, width: 1000, height: 500 }

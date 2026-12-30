@@ -19,6 +19,7 @@ import {
   visibleRows,
   qualityEdge,
   type Album,
+  type LoupeTone,
   type Quality,
   type Photo,
   type Row,
@@ -27,7 +28,7 @@ import { Picture, AssistStatus, type Applied, type Display } from './Picture'
 import { pauseAssist, request } from './pixels'
 import { WheelDialog } from './Panels'
 import { useZoom } from './useZoom'
-import type { WheelMode } from './zoom'
+import { gridWheelHeight, wheelPixels, type WheelMode } from './zoom'
 import { neighbors, queue, type Limits } from './loading'
 import type { Session } from './session'
 
@@ -144,6 +145,7 @@ type GridProps = Base & {
   rowsRef: Ref<Row[]>
   selected: number[]
   height: number
+  setHeight: React.Dispatch<React.SetStateAction<number>>
   session: Session
   showNames: boolean
   hidden: boolean
@@ -162,6 +164,7 @@ export function Grid({
   focus,
   selected,
   height,
+  setHeight,
   session,
   quality,
   loading,
@@ -176,7 +179,8 @@ export function Grid({
   goTo,
 }: GridProps) {
   const { ref, w, h } = useSize()
-  const [top, setTop] = useState(0)
+  const [scrollTop, setTop] = useState(0)
+  const [anchor, setAnchor] = useState<{ id: number; fraction: number; offset: number }>()
   const direction = useRef(1)
   const tuning = useSyncExternalStore(queue.subscribe, queue.snapshot)
   const motion = useRef({ time: 0, y: 0, timer: 0 })
@@ -194,6 +198,41 @@ export function Grid({
     [order, album.entries, w, height],
   )
   useImperativeHandle(rowsRef, () => model.rows, [model])
+  useLayoutEffect(() => {
+    if (hidden) return
+    const el = ref.current!
+    function wheel(e: WheelEvent) {
+      if (!e.ctrlKey || !e.deltaY) return
+      e.preventDefault()
+      if (document.querySelector('dialog[open]')) return
+      const rect = el.querySelector('.grid-content')?.getBoundingClientRect()
+      if (rect) {
+        const x = e.clientX - rect.left
+        const y = e.clientY - rect.top
+        const row = visibleRows(model.rows, y, 1).find((r) => r.y + r.h >= y)
+        if (row) {
+          const tile = row.tiles.find((t) => t.x + t.w >= x) ?? row.tiles.at(-1)!
+          setAnchor({ id: tile.id, fraction: (y - row.y) / row.h, offset: y - el.scrollTop })
+        }
+      }
+      const delta = wheelPixels(e.deltaY, e.deltaMode)
+      setHeight((current) => gridWheelHeight(current, delta))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [hidden, model, ref, setHeight])
+
+  // Reflow can move the photo many screens away. Virtualize its new row before painting.
+  const anchoredRow = anchor && model.rows.find((r) => r.tiles.some((t) => t.id === anchor.id))
+  const top =
+    anchor && anchoredRow ? anchoredRow.y + anchoredRow.h * anchor.fraction - anchor.offset : scrollTop
+  useLayoutEffect(() => {
+    if (!anchor) return
+    const el = ref.current!
+    el.scrollTop = top
+    setTop(el.scrollTop)
+    setAnchor(undefined)
+  }, [anchor, ref, top])
   const rows = visibleRows(model.rows, top, h, 1)
   const inView = rows
     .filter((r) => r.y + r.h >= top && r.y < top + h)
@@ -383,6 +422,7 @@ export function Grid({
 }
 
 type LoupeProps = Base & {
+  tone: LoupeTone
   recognized: boolean
   wheel: WheelMode | null
   setWheel: (value: WheelMode) => void
@@ -399,6 +439,7 @@ type LoupeProps = Base & {
   showMenu: (e: MouseEvent) => void
 }
 export function Loupe({
+  tone,
   active,
   recognized,
   wheel,
@@ -457,7 +498,7 @@ export function Loupe({
     .join(',')
   useEffect(() => prefetch(album.id, display.hdr, plan), [album.id, display.hdr, plan])
   return (
-    <div className="loupe" data-zoom={zoom.scale !== null}>
+    <div className="loupe" data-loupe-tone={tone.id} data-zoom={zoom.scale !== null}>
       <div ref={ref} className="lightbox" onContextMenu={showMenu} onDoubleClick={exit}>
         <div ref={zoom.stage} className="image-stage">
           <div ref={zoom.plane} className="zoom-plane">

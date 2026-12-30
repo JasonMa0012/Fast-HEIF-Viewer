@@ -55,3 +55,11 @@ export function detailRegion(b: Bounds, p: Pose, turn: number, margin = 128): Cr
 export function wheelPixels(delta: number, mode: number) {
   return mode === 1 ? delta * 32 : mode === 2 ? Math.sign(delta) * 100 : delta
 }
+
+export const gridHeightRange = { min: 100, max: 550 }
+
+export function gridWheelHeight(current: number, delta: number) {
+  // About 40 px per notch. Keep fine wheel movements and cap coalesced events.
+  const step = Math.min(120, Math.max(1, Math.round(Math.abs(delta) * 0.4)))
+  return Math.max(gridHeightRange.min, Math.min(gridHeightRange.max, current - Math.sign(delta) * step))
+}

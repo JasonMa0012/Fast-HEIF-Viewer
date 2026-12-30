@@ -34,6 +34,8 @@ import {
   ratingKey,
   selection,
   gridSelection,
+  defaultLoupeTone,
+  loupeTonePreference,
   visibleIndices,
   type PhotoSelection,
   type Row,
@@ -44,7 +46,7 @@ import {
   type Filter,
 } from './model'
 import { Grid, Loupe } from './Viewer'
-import type { WheelMode } from './zoom'
+import { gridHeightRange, type WheelMode } from './zoom'
 import { AssistStatus, type Applied } from './Picture'
 import { pluginSettings, pluginEnabled, togglePlugin, type PluginSettings } from './plugins'
 import { textScalePreference, textScaleShortcut, uiScalePreference } from './textScale'
@@ -108,6 +110,8 @@ const one = (n: number) => (n < 0 ? noSelection : { picked: [n], focus: n, ancho
 function App() {
   useLanguage()
   const [theme, setTheme] = usePreference<Theme>('theme', 'system')
+  const [storedTone, setTone] = usePreference<string>('loupe-tone', defaultLoupeTone.id)
+  const tone = loupeTonePreference(storedTone)
   const [storedScale, setTextScale] = usePreference('text-scale', 100)
   const textScale = textScalePreference(storedScale)
   const [storedUI, setUIScale] = usePreference('ui-scale', 100)
@@ -663,6 +667,7 @@ function App() {
               key={album.id}
               selected={selected}
               height={height}
+              setHeight={setHeight}
               session={session}
               showNames={names}
               hidden={loupe}
@@ -680,6 +685,7 @@ function App() {
         {right && album && (
           <Inspector
             album={album}
+            displayHdr={display.hdr}
             focus={focus}
             photo={photo}
             count={selected.length}
@@ -732,13 +738,13 @@ function App() {
             {t('{n} 项待确认', { n: failed })}
           </button>
         )}
-        <label className="size" title={t('网格行高')}>
+        <label className="size" title={t('网格行高（在网格中使用 Ctrl + 滚轮）')}>
           <Grid2X2 />
           <input
             type="range"
             aria-label={t('网格大小')}
-            min="100"
-            max="550"
+            min={gridHeightRange.min}
+            max={gridHeightRange.max}
             value={height}
             onChange={(e) => setHeight(+e.target.value)}
             onPointerUp={(e) => e.currentTarget.blur()}
@@ -772,6 +778,7 @@ function App() {
       </footer>
       {loupe && !!photo && album && (
         <Loupe
+          tone={tone}
           active={active}
           recognized={recognized}
           wheel={wheel}
@@ -818,6 +825,8 @@ function App() {
       {conversion && <ConfirmConversion request={conversion} close={() => confirmConversion(null)} />}
       {settings !== null && (
         <Settings
+          tone={tone}
+          setTone={setTone}
           wheel={wheel ?? 'zoom'}
           setWheel={setWheel}
           initialTab={settings}

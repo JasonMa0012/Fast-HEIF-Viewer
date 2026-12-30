@@ -87,6 +87,11 @@ try {
   await click('[data-action=settings]')
   await click('[data-theme-choice=light]')
   await wait('document.documentElement.dataset.theme==="light"')
+  assert.equal(
+    await e('document.querySelector(".tone-options [aria-pressed=true]").dataset.loupeTone'),
+    'near-black',
+  )
+  await shot('tones')
   assert.equal(await e(query(select) + '.value'), '100')
   assert.equal(await e(query(interfaceScale) + '.value'), '100')
   await click('.dialog-title button')
@@ -196,6 +201,9 @@ try {
     mobile: false,
   })
   await wait(ratio(1.875))
+  // The temporary BMP fixture stores its test rating in an XMP sidecar.
+  await click('[data-write=sidecar]')
+  await wait('document.querySelector("[data-write=sidecar]").ariaPressed==="true"')
   await key('Space', ' ', 32, 0)
   await click('.loupe-controls .button')
   await wait('!!' + query('.loupe[data-zoom=true] .picture[data-state=ready] canvas[data-edge="0"]'))
@@ -210,6 +218,70 @@ try {
   await saved(110)
   assert.deepEqual(await dimensions(), expected)
   console.log('PASS 1:1 image pixels at 150% display scale, 125% interface scale and two text sizes')
+
+  // Change tones from the open viewer. The application theme must not recolor the photo surround.
+  const tones = ['black', 'near-black', 'dark', 'gray', 'light']
+  const palettes = new Map()
+  const rgb = (css) => css.match(/\d+/g).map(Number)
+  function luminance(css) {
+    const [r, g, b] = rgb(css)
+      .map((v) => v / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  function contrast(a, b) {
+    const x = luminance(a),
+      y = luminance(b)
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+  }
+  await click('.loupe [data-rate="3"]')
+  await wait(
+    'document.querySelectorAll(".loupe .stars .on").length===3 && document.querySelector("main").dataset.pending==="0"',
+  )
+  await e('window.originalCanvas=document.querySelector(".loupe .base canvas");true')
+  for (const theme of ['light', 'dark']) {
+    for (const tone of tones) {
+      await key('Comma', ',', 188)
+      await click('[data-theme-choice=' + theme + ']')
+      await click('button[data-loupe-tone="' + tone + '"]')
+      await wait(
+        `document.documentElement.dataset.theme==="${theme}" && document.querySelector(".loupe").dataset.loupeTone==="${tone}" && JSON.parse(localStorage.getItem("fhv.loupe-tone"))==="${tone}"`,
+      )
+      await click('.dialog-title button')
+      await wait('!document.querySelector("dialog[open]")')
+      const colors = await e(`(()=>{
+        const css = s => getComputedStyle(document.querySelector(s))
+        const bar = css('.loupe-controls')
+        const zoom = css('.loupe .zoom-state')
+        return {
+          mat:css('.loupe').backgroundColor, bar:bar.backgroundColor,
+          name:css('.loupe .filename').color, status:bar.color, icon:css('.loupe .icon').color,
+          zoom:zoom.color, button:zoom.backgroundColor, star:css('.loupe .stars .on').color,
+          emptyStar:css('.loupe .stars button:not(.on)').color
+        }
+      })()`)
+      assert.equal(new Set(rgb(colors.mat)).size, 1)
+      assert.ok(Math.abs(rgb(colors.mat)[0] - rgb(colors.bar)[0]) <= 24)
+      for (const key of ['name', 'status', 'icon', 'star', 'emptyStar'])
+        assert.ok(contrast(colors[key], colors.bar) >= 4.5, tone + ' ' + key)
+      assert.ok(contrast(colors.zoom, colors.button) >= 4.5)
+      if (theme === 'light') {
+        palettes.set(tone, colors)
+        await shot('loupe-' + tone)
+      } else assert.deepEqual(colors, palettes.get(tone))
+      assert.ok(await e('originalCanvas===document.querySelector(".loupe .base canvas")'))
+      assert.deepEqual(await dimensions(), expected)
+    }
+  }
+  for (const prop of ['mat', 'bar', 'name'])
+    assert.equal(new Set([...palettes.values()].map((p) => p[prop])).size, tones.length)
+  await key('Escape', 'Escape', 27, 0)
+  await wait('!document.querySelector(".loupe")')
+  await command('Page.reload')
+  await wait(ready)
+  await key('Space', ' ', 32, 0)
+  await wait('!!document.querySelector(".loupe[data-loupe-tone=light]")')
+  console.log('PASS five full-screen palettes, contrast, theme independence, unchanged 1:1 canvas and reload')
 } finally {
   await view?.close()
   await recycleFixture(root)

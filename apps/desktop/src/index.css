@@ -1,3 +1,5 @@
+@import './loupeTones.css';
+
 :root {
   color-scheme: dark;
   --app: #1b1b1d;
@@ -695,7 +697,8 @@ select {
   z-index: 4;
   display: flex;
   flex-direction: column;
-  background: #111113;
+  background: var(--mat);
+  color: var(--ink);
 }
 .lightbox {
   flex: 1;
@@ -726,12 +729,28 @@ select {
   inset: 0;
 }
 .loupe-controls {
+  /* Keep the full-screen palette local. Dialogs still follow the application theme. */
+  --text: var(--ink);
+  --muted: var(--secondary);
+  --dim: var(--secondary);
+  --panel: var(--control);
+  --raised: var(--control);
+  --stroke: var(--rule);
+  --hover: var(--rollover);
+  --pink: var(--accent);
+  --soft: var(--badge);
+  --green: var(--success);
+  --red: var(--alert);
   flex: none;
   gap: clamp(5px, 1.1vw, 14px);
   padding: 5px 14px;
-  background: var(--bar);
+  background: var(--toolbar);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+.loupe-controls .filename,
+.loupe-controls .zoom-state {
+  color: var(--text);
 }
 .loupe-controls > div {
   display: flex;

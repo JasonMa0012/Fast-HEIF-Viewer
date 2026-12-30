@@ -152,6 +152,44 @@ try {
   assert.ok(depth.length && depth.every((n) => n > 0 && n <= saved.grid))
   assert.ok((await e('stats.peak')) <= saved.maximum)
   console.log('PASS automatic limits during scrolling', { parallel, depth })
+
+  const grid = 'document.querySelector(".grid-scroll")'
+  const slider = 'document.querySelector(".size input").valueAsNumber'
+  const contentHeight = 'document.querySelector(".grid-content").offsetHeight'
+  const initialHeight = await e(slider)
+  const initialSize = await e(contentHeight)
+  const initialTop = await e(grid + '.scrollTop')
+  const ratio = await e('devicePixelRatio')
+  const wheel = (point, deltaY, modifiers = 2) =>
+    command('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY, modifiers })
+  await wheel({ x: 640, y: 400 }, 100, 0)
+  await wait(grid + '.scrollTop > ' + initialTop)
+  assert.equal(await e(slider), initialHeight)
+  const { id, x, y } = await e(`(()=>{
+    const grid=${grid}.getBoundingClientRect()
+    for (const tile of document.querySelectorAll('.tile')) {
+      const b=tile.getBoundingClientRect()
+      if (b.top>grid.top && b.bottom<grid.bottom)
+        return {id:tile.dataset.index,x:b.left+b.width/2,y:b.top+b.height/2}
+    }
+  })()`)
+  await wheel({ x, y }, -300)
+  await wait(
+    slider + ' > ' + initialHeight + ' && ' + slider + ' === Number(localStorage.getItem("fhv.row-height"))',
+  )
+  assert.ok((await e(contentHeight)) > initialSize)
+  const center = await e(`(()=>{
+    const b=document.querySelector('.tile[data-index="${id}"]').getBoundingClientRect()
+    return b.top+b.height/2
+  })()`)
+  assert.ok(Math.abs(center - y) < 2, 'resizing lost the photo under the pointer')
+  await wheel({ x, y }, 300)
+  await wait(slider + ' === ' + initialHeight)
+  assert.equal(await e(contentHeight), initialSize)
+  assert.equal(await e('devicePixelRatio'), ratio)
+  assert.equal(await e('JSON.parse(localStorage.getItem("fhv.loupe-wheel"))'), null)
+  console.log('PASS plain wheel scrolls, Ctrl+wheel resizes the grid around the pointed photo')
+
   await click('[data-action=settings]')
   await click('[data-action=performance]')
   await click('[data-setting=auto]')

@@ -147,17 +147,23 @@ try {
     [12, 8, 0, 0, 0, 0],
   )
   assert.equal(await e('+document.querySelector("[data-total]").textContent'), names.length)
-  await wait('!!document.querySelector(".chart[data-mode=hdr] .hist-ticks")')
-  assert.deepEqual(await e('[...document.querySelectorAll(".hist-ticks span")].map(s=>s.textContent)'), [
-    '0',
-    '50',
-    '100',
-    '150',
-    '203',
-    '+2',
-    '+4',
-    '+6',
-  ])
+  const checkHistogram = async (mode) => {
+    const hdr = mode === 'hdr'
+    await wait(`document.querySelectorAll(".chart[data-mode=${mode}] polyline").length===3`)
+    assert.deepEqual(
+      await e('[...document.querySelectorAll(".hist-ticks span")].map(s=>s.textContent)'),
+      hdr ? ['0', '50', '100', '150', '203', '+2', '+4', '+6'] : ['0', '64', '128', '192', '255'],
+    )
+    assert.deepEqual(
+      await e('[...document.querySelectorAll(".hist-ranges span")].map(s=>s.textContent)'),
+      hdr ? ['SDR · nit', 'HDR · EV'] : ['SDR · 8 bit'],
+    )
+    assert.equal(
+      await e('document.querySelector(".hist-stats span:last-child").title'),
+      hdr ? '任一通道超过 203 nit 的像素比例' : '任一通道达到 255 的像素比例',
+    )
+  }
+  await checkHistogram(await e('document.querySelector(".mode").dataset.display'))
   await click('[data-write=sidecar]')
   await click('[data-write=original]')
   await click('[data-group=format] [data-value=HIF]')
@@ -299,12 +305,18 @@ try {
   await wait(allReady)
   // Emulate only the DXGI mode event. Decode, IPC and WebGPU use the production path.
   await e('(' + installHdrProbe.toString() + ')()')
-  await wait('document.querySelectorAll(".tile canvas[data-mode=hdr]").length>=3 && window.__peak>1', 20000)
+  for (const mode of ['sdr', 'hdr', 'sdr']) {
+    await e('window.__displayInfo=' + (mode === 'hdr' ? '[true,203]' : '[false,80]'))
+    await wait(
+      `document.querySelector(".mode").dataset.display==="${mode}" && document.querySelectorAll(".tile canvas[data-mode=${mode}]").length>=3`,
+      20000,
+    )
+    await checkHistogram(mode)
+    if (mode === 'hdr') await wait('window.__peak>1', 20000)
+  }
+  report('Histogram follows SDR, HDR and SDR again on the same PQ photo')
   report('WebGPU extended canvas peak on simulated HDR output', await e('window.__peak'))
   await e('window.fetch=window.__fetch;true')
-  await wait(
-    'document.querySelectorAll(".tile canvas[data-mode=sdr]").length>=3 && document.querySelector(".mode").textContent==="SDR"',
-  )
   await assertUnmodified()
   report('No writes during filtering, layout, external launch or display changes')
   await key('KeyA', 'a', 65, 2)
@@ -465,10 +477,11 @@ try {
 
 function installHdrProbe() {
   window.__fetch = window.fetch
+  window.__displayInfo = [false, 80]
   window.fetch = async (url, ...args) => {
     const res = await window.__fetch(url, ...args)
     if (!String(url).endsWith('/display_info')) return res
-    return new Response('[true,203]', { headers: res.headers })
+    return new Response(JSON.stringify(window.__displayInfo), { headers: res.headers })
   }
   const config = GPUCanvasContext.prototype.configure
   const get = GPUCanvasContext.prototype.getCurrentTexture

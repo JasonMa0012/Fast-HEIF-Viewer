@@ -8,7 +8,8 @@ A portable photo browser for Windows, built for culling Canon HDR PQ HIF files. 
 
 1. Extract **FastHeifViewer.zip** into a writable local folder. Leave `plugins/Canon.dll` next to the application in its `plugins` subfolder.
 2. Run **FastHeifViewer.exe**. Pick a folder from the application menu or pass a folder or image path on the command line.
-3. Double-click for full screen, click to switch between Fit and 100%, and drag to pan. The first wheel gesture offers zoom (default) or photo navigation. Change it in Settings → General. The bottom bar includes ratings and color labels. Use the arrow keys to navigate, **1–5** for stars and **0** to clear a rating. Use the right panel to filter your picks.
+3. In the grid, hold **Ctrl** and scroll up for larger thumbnails or down for smaller ones. The slider at the bottom shows the saved row height.
+4. Double-click for full screen, click to switch between Fit and 100%, and drag to pan. The first full-screen wheel gesture offers zoom (default) or photo navigation. Change it in Settings → General. The bottom bar includes ratings and color labels. Use the arrow keys to navigate, **1–5** for stars and **0** to clear a rating. Use the right panel to filter your picks.
 
 ### What you need
 
@@ -23,9 +24,10 @@ A portable photo browser for Windows, built for culling Canon HDR PQ HIF files. 
 | Browse | Folder tree, favorites, searchable metadata fields grouped by type, embedded Canon previews and pixel-level zoom. XMP sidecars stay out of the grid and filters |
 | Canon HDR View Assist | Supported Canon HDR PQ photos appear immediately on SDR displays, then switch to an optimized preview based on the camera and peak code. The Canon V.A badge lights up when the preview uses View Assist. The status bar shows the curve and peak. In **Settings → Image plugins**, toggle each plugin independently or expand Canon to adjust the camera, curve, peak, CPU threads and display scope. Requires the Microsoft HEVC Video Extensions. Other cameras keep their usual previews. |
 | Performance | Concurrency and prefetch depth adapt to load times and scrolling speed. **Settings → Performance & cache** offers manual controls, drive limits, a memory budget and disk cache options. Previews and indexes default to the system temporary folder |
+| Full-screen background | In **Settings → General**, choose Black, Near black (default), Dark gray, Medium gray or Light gray. Each has a matching bottom bar, text and controls independent of the app theme |
 | Interface | Set interface scale (75–150%) and text size (80–150%) separately in **Settings → General**. Ctrl +/− adjusts text and Ctrl 0 resets text size. Photos retain pixel accuracy in 1:1 view |
 | Selection | Hold Shift and use the arrow keys to extend or shrink a selection. Right-click selected photos, a folder or empty grid space and choose **Show in File Explorer** |
-| Cull | RGB histogram with a numbered axis and a separate logarithmic highlight range for HDR previews, ratings, five color labels, file types, orientation and camera filters |
+| Cull | The RGB histogram uses a 0–255 scale in SDR. It shows nits and EV only when HDR is enabled on the current display and the photo provides an HDR preview. Filter by rating, color label, file type, orientation and camera settings |
 | Organize | Drag to Explorer or another app. Drop on a folder inside the viewer to choose copy or move, then rename, skip or replace collisions |
 | Edit | Right-click **Run** to reveal files in Explorer, launch Photoshop or open Camera Raw. External editors are optional. HIF to Camera Raw requires a separate HIFtoACR installation and confirmation to create a JXL copy |
 | Language | Follows Windows preferences across 11 languages. Override in **Settings → General** |

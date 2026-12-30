@@ -46,8 +46,8 @@ try {
   const patch = q('.loupe .detail canvas')
   const ready =
     'document.querySelector("main")?.dataset.unread==="0" && !!document.querySelector(".tile canvas")'
-  const wheel = (deltaY) =>
-    command('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 250, deltaX: 0, deltaY })
+  const wheel = (deltaY, modifiers = 0) =>
+    command('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 250, deltaX: 0, deltaY, modifiers })
   const pointer = (type, x, y) =>
     command('Input.dispatchMouseEvent', {
       type,
@@ -80,8 +80,10 @@ try {
       base +
       ';window.calls=[];const realFetch=window.fetch;window.fetch=(url,opts)=>{if(/\\/(preview|canon_preview)$/.test(String(url)))window.calls.push(JSON.parse(opts.body).req);return realFetch(url,opts)}',
   )
-  await pointer('mousePressed', 400, 250)
-  await pointer('mouseReleased', 400, 250)
+  // Zoom from the center so the left edge cannot stop the 120 px drag on wide displays.
+  const startX = await e('innerWidth / 2')
+  await pointer('mousePressed', startX, 250)
+  await pointer('mouseReleased', startX, 250)
   await wait(zoom + '.textContent==="100%"')
   await wait('!!' + patch)
   if (!hdr) assert.equal(await e(patch + '.dataset.assist'), 'optimized')
@@ -89,16 +91,16 @@ try {
   await e('window.initialPatch=' + patch + ';window.calls=[]')
   const x = () => e('window.baseFrame.getBoundingClientRect().x')
   const original = await x()
-  await pointer('mousePressed', 400, 250)
+  await pointer('mousePressed', startX, 250)
   for (let i = 1; i <= 12; i++) {
-    await pointer('mouseMoved', 400 + 10 * i, 250 + i)
+    await pointer('mouseMoved', startX + 10 * i, 250 + i)
     await delay(26)
   }
   await delay(150)
   assert.ok(Math.abs((await x()) - original - 120) < 2)
   assert.equal(await e('calls.filter(r=>r.width>0).length'), 0)
   assert.ok(await e('initialPatch===' + patch + ' && baseFrame===' + base))
-  await pointer('mouseReleased', 520, 262)
+  await pointer('mouseReleased', startX + 120, 262)
   await wait('!!' + patch + ' && initialPatch!==' + patch)
   assert.ok(Math.abs((await x()) - original - 120) < 2)
   assert.equal(await e('calls.filter(r=>r.width>0).length'), 1)
@@ -123,8 +125,10 @@ try {
     q('.loupe [data-label=Green]') +
       '.ariaPressed==="false" && document.querySelector("main").dataset.pending==="0"',
   )
-  await wheel(-100)
+  const gridHeight = await e(q('.size input') + '.valueAsNumber')
+  await wheel(-100, 2)
   await wait(zoom + '.textContent.includes("%")')
+  assert.equal(await e(q('.size input') + '.valueAsNumber'), gridHeight)
   assert.equal(await e('!!document.querySelector("dialog[open]")'), false)
   await space()
   await click('[data-action=settings]')

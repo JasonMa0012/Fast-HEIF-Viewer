@@ -33,6 +33,18 @@ export type Summary = Required<Omit<Photo, 'name' | 'bytes' | 'sidecar' | 'image
 export type Details = Record<'camera' | 'lens' | 'iso' | 'focal' | 'exposure' | 'aperture' | 'date', string>
 export type Quality = 'auto' | '320' | '800' | '1620' | 'fit' | 'original'
 export type Theme = 'system' | 'light' | 'dark'
+export const loupeTones = [
+  { id: 'black', name: '纯黑' },
+  { id: 'near-black', name: '近黑' },
+  { id: 'dark', name: '深灰' },
+  { id: 'gray', name: '中灰' },
+  { id: 'light', name: '浅灰' },
+] as const
+export type LoupeTone = (typeof loupeTones)[number]
+export const defaultLoupeTone = loupeTones[1]
+export function loupeTonePreference(value: unknown) {
+  return loupeTones.find((tone) => tone.id === value) ?? defaultLoupeTone
+}
 export type Crop = { x: number; y: number; width: number; height: number }
 export type Editor = { name: string; path: string }
 export type Tile = { id: number; x: number; w: number }

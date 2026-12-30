@@ -1,5 +1,5 @@
 import { t, caption, errorText, numberText } from './i18n'
-import { useEffect, useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import {
   ChartNoAxesCombined,
   Star,
@@ -31,20 +31,20 @@ import {
 } from './model'
 import { usePreference, type WriteMode } from './session'
 
-function Histogram({ album, focus }: { album: number; focus: number }) {
+function Histogram({ album, focus, displayHdr }: { album: number; focus: number; displayHdr: boolean }) {
   const [data, set] = useState<ReturnType<typeof distribution>>()
   const [log, setLog] = usePreference('histogram-log', true)
   const [cursor, at] = useState<number>()
-  useEffect(() => {
+  useLayoutEffect(() => {
     set(undefined)
     at(undefined)
     if (focus < 0) return
-    // Ask for linear pixels even on SDR monitors. Ordinary photos still
-    // return RGBA8, and only true RGBA16F previews get the extended axis.
-    return request({ album, id: focus, edge: 320, hdr: true }, 1, (frame) => {
-      if (!(frame instanceof Error) && frame.backend !== 0xffffffff) set(distribution(frame))
+    // Use the regular preview for this display. SDR photos can still return RGBA8 on HDR displays.
+    return request({ album, id: focus, edge: 320, hdr: displayHdr }, 1, (frame) => {
+      if (frame instanceof Error || frame.backend === 0xffffffff || (frame.hdr && !displayHdr)) return
+      set(distribution(frame))
     })
-  }, [album, focus])
+  }, [album, focus, displayHdr])
   const lines = useMemo(() => {
     if (!data) return []
     const scale = log ? Math.log1p : (n: number) => n
@@ -166,6 +166,7 @@ function Histogram({ album, focus }: { album: number; focus: number }) {
 
 type Props = {
   album: Album
+  displayHdr: boolean
   focus: number
   photo?: Photo
   count: number
@@ -380,7 +381,11 @@ function Filters({ album, stats: { counts, unread }, filter: f, change, visible 
 export function Inspector(props: Props) {
   return (
     <aside className="inspector">
-      <Histogram album={props.album.id} focus={props.photo?.image ? props.focus : -1} />
+      <Histogram
+        album={props.album.id}
+        focus={props.photo?.image ? props.focus : -1}
+        displayHdr={props.displayHdr}
+      />
       <Rating {...props} />
       <Filters {...props} />
     </aside>

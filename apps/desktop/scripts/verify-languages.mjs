@@ -76,6 +76,11 @@ try {
     await settings()
     await change(tag)
     assert.equal(await e('document.querySelector("dialog .tab").textContent'), t('通用'))
+    assert.equal(await e('document.querySelector(".tone-options").ariaLabel'), t('全屏背景'))
+    assert.deepEqual(
+      await e('[...document.querySelectorAll(".tone-options button")].map(b=>b.ariaLabel)'),
+      ['纯黑', '近黑', '深灰', '中灰', '浅灰'].map(t),
+    )
     await layout('.dialog,.settings-tabs,.settings-row,.segmented')
     if (tag === 'en') await screenshot('settings')
     await close()

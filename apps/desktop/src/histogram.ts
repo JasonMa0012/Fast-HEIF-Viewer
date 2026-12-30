@@ -1,7 +1,7 @@
 import type { Frame } from './pixels'
 
-// WIC returns linear scRGB (1.0 = 80 nit). Keep the photo's histogram
-// independent of the display mode and of the Windows SDR brightness slider.
+// HDR previews use linear scRGB (1.0 = 80 nit). The HDR axis uses a fixed
+// reference white independent of the Windows SDR brightness slider.
 export const referenceWhite = 203
 const binsPerStop = 24
 const stops = 6 // covers the PQ range up to 10,000 nit

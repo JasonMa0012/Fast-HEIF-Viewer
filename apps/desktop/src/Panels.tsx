@@ -27,7 +27,7 @@ import {
   FolderOpen,
   RotateCcw,
 } from 'lucide-react'
-import type { Editor, Theme } from './model'
+import { loupeTones, type Editor, type LoupeTone, type Theme } from './model'
 import type { Session } from './session'
 import { UpdateSettings, type Updates } from './Updates'
 import { limits, queue, ranges, type Limits } from './loading'
@@ -170,6 +170,8 @@ export function WheelDialog({ close }: { close: (value?: WheelMode) => void }) {
 }
 
 type SettingsProps = {
+  tone: LoupeTone
+  setTone: (id: LoupeTone['id']) => void
   wheel: WheelMode
   setWheel: (mode: WheelMode) => void
   initialTab?: number
@@ -292,6 +294,27 @@ export function Settings(p: SettingsProps) {
               ))}
             </select>
           </label>
+          <div className="settings-row tone-setting">
+            <span>
+              {t('全屏背景')}
+              <small>{t(p.tone.name)}</small>
+            </span>
+            <div className="tone-options" role="group" aria-label={t('全屏背景')}>
+              {loupeTones.map(({ id, name }) => (
+                <button
+                  type="button"
+                  key={id}
+                  aria-label={t(name)}
+                  title={t(name)}
+                  aria-pressed={p.tone.id === id}
+                  data-loupe-tone={id}
+                  onClick={() => p.setTone(id)}
+                >
+                  <span className="tone-sample">{p.tone.id === id && <Check />}</span>
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="settings-row">
             <span>{t('全屏滚轮操作')}</span>
             <WheelChoice mode={p.wheel} change={p.setWheel} />
@@ -525,7 +548,7 @@ function CanonPanel({
       )}
       <div className="canon-footer">
         <span className="muted">
-          {t('仅对支持的佳能 HDR 照片生效。停留后替换为 SDR 预览，直方图保留源图数据。')}
+          {t('仅对支持的佳能 HDR 照片生效。停留后切换为 SDR 预览。直方图按屏幕模式采样原图预览。')}
         </span>
         <button
           type="button"

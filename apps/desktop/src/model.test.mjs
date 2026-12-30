@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   all,
+  loupeTones,
+  loupeTonePreference,
   tally,
   toggleFacet,
   ancestors,
@@ -16,6 +18,12 @@ import {
   cropAt,
   ratingKey,
 } from './model.ts'
+
+test('full-screen palette defaults to near black and only accepts saved preset IDs', () => {
+  for (const tone of loupeTones) assert.equal(loupeTonePreference(tone.id), tone)
+  for (const invalid of [undefined, null, 0, '#fff', 'system', 'constructor', { id: 'light' }])
+    assert.equal(loupeTonePreference(invalid).id, 'near-black')
+})
 
 test('Mixed portraits keep the complete frame, exact aspect and compact rows through resizes', () => {
   const items = Array.from({ length: 3061 }, (_, n) =>
