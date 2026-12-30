@@ -54,7 +54,7 @@ jobs:
       - run: npm run verify:unit
       - run: npm run tauri:build
         if: github.event_name != 'release'
-      - name: Build disposable old client and verify official ZIP
+      - name: Build disposable old client and verify official ZIP and setup
         if: github.event_name == 'release'
         run: |
           node scripts/build.mjs --upgrade-fixture
@@ -73,6 +73,13 @@ jobs:
           Expand-FhvArchive $data $dest.FullName
           $plugins = New-Item -ItemType Directory -Path ../../out/FastHeifViewer/plugins
           Move-Item -LiteralPath ../../out/FastHeifViewer/Canon.dll -Destination $plugins.FullName
+          $name = "FastHeifViewer_$($info.version)_x64-setup.exe"
+          if ($info.setupSize -lt 1 -or $info.setupSize -gt 64MB) { throw 'Invalid setup size' }
+          $setup = Get-FhvBytes 'github.com' "download/$tag/$name" $info.setupSize 55
+          if ($setup.Length -ne $info.setupSize -or [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($setup)) -ne $info.setupSha256) {
+            throw 'Setup does not match the signed manifest'
+          }
+          [IO.File]::WriteAllBytes((Join-Path $dest.Parent.FullName $name), $setup)
       - uses: actions/cache/save@v6
         if: steps.rust-cache.outputs.cache-hit != 'true'
         with:
@@ -90,6 +97,10 @@ jobs:
           Get-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" | Select-Object FullName
       - name: Synthetic HEIF, metadata and Windows imaging
         run: ../../tests/images.ps1 -Portable
+      - name: Verify per-user setup and removal
+        run: npm run test:installer
+      - name: Validate unsigned MSIX preview
+        run: npm run package:msix -- -Preview
       - run: npm run test:updates
         if: "!cancelled() && steps.desktop.outcome == 'success'"
       - run: npm run test:languages

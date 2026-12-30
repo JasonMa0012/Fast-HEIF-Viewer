@@ -73,6 +73,8 @@ fn hif_to_acr() -> Option<PathBuf> {
 struct Startup {
     #[serde(rename = "skipAutoUpdate")]
     skip_auto_update: bool,
+    #[serde(rename = "storeManaged")]
+    store_managed: bool,
     plugins: Vec<String>,
     canon: Option<u32>,
     errors: Vec<String>,
@@ -89,6 +91,7 @@ async fn startup(store: Shared<'_>) -> Result<Startup, String> {
             .filter(|p| p.exists());
         Ok(Startup {
             skip_auto_update: cfg!(debug_assertions) || std::env::var_os("FHV_DATA_DIR").is_some(),
+            store_managed: update::direct_updates().is_err(),
             canon: store.engines.canon_id(),
             plugins: store
                 .engines

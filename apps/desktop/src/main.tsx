@@ -94,9 +94,10 @@ type Startup = {
   errors: string[]
   path?: string
   acr?: string
-  skipAutoUpdate?: boolean
+  skipAutoUpdate: boolean
+  storeManaged: boolean
 }
-const empty: Startup = { plugins: [], errors: [] }
+const empty: Startup = { plugins: [], errors: [], skipAutoUpdate: true, storeManaged: false }
 const qualities: Record<Quality, string> = {
   auto: '自动',
   '320': '320 px',
@@ -203,7 +204,7 @@ function App() {
       if (album) await navigate(file ?? album.root, plugins, true)
     },
   })
-  const updates = useUpdates(boot !== empty && !boot.skipAutoUpdate, () => {
+  const updates = useUpdates(boot, () => {
     if (ref.current?.failures.length) return t('请先处理待确认的元数据写入')
     if (busy || launches || files.working || files.locked.current || ref.current?.pending)
       return t('请等待文件操作完成后再更新')

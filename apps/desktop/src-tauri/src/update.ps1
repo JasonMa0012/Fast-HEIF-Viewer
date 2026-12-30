@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $repository = 'https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases'
 $files = @('plugins/Canon.dll','LICENSE','THIRD_PARTY_NOTICES.txt','使用说明.md','FastHeifViewer.exe')
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FastHeifViewer'
 
 function Get-FhvRoutes([bool]$mainland) {
     if (!$mainland) { 'github.com' }
@@ -167,6 +168,21 @@ function Install-FhvFiles([string]$root, [string]$stage) {
     }
 }
 
+function Sync-FhvInstalledVersion([string]$root, [string]$version) {
+    # A portable copy must never change the installed copy's entry in Windows Settings.
+    if (![IO.File]::Exists([IO.Path]::Combine($root,'uninstall.exe'))) { return }
+    try {
+        $entry = Get-ItemProperty -LiteralPath $uninstallKey
+        if ($entry.Publisher -ceq 'JasonMa0012' -and $entry.MainBinaryName -ieq 'FastHeifViewer.exe' -and
+            $entry.InstallLocation -ieq ('"' + $root + '"') -and
+            $entry.UninstallString -ieq ('"' + [IO.Path]::Combine($root,'uninstall.exe') + '"')) {
+            Set-ItemProperty -LiteralPath $uninstallKey -Name DisplayVersion -Value $version
+        }
+    } catch {
+        # Registration is optional. Never prevent the updated executable from restarting.
+    }
+}
+
 function Invoke-FhvUpdate {
     $routes = Get-FhvRoutes ([Globalization.RegionInfo]::CurrentRegion.TwoLetterISORegionName -eq 'CN')
     $current = [version]$env:FHV_CURRENT
@@ -192,6 +208,7 @@ function Invoke-FhvUpdate {
         $keep = $true
         try {
             Install-FhvFiles $root $stage
+            Sync-FhvInstalledVersion $root $info.version
         } catch {
             if ($_.Exception.Message -ne 'install') { throw }
             [IO.File]::WriteAllText([IO.Path]::Combine($stage,'update-error.log'),'Update failed. Previous files restored. Close other instances and retry.')

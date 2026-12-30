@@ -26,7 +26,10 @@ function updateError(code: string) {
   }
 }
 
-export function useUpdates(allowStartupCheck: boolean, blocker: () => string) {
+export function useUpdates(
+  { skipAutoUpdate, storeManaged }: { skipAutoUpdate: boolean; storeManaged: boolean },
+  blocker: () => string,
+) {
   const [automatic, setAutomatic] = usePreference('auto-update', true)
   const [current, setCurrent] = useState('')
   const [release, setRelease] = useState<Release | null>()
@@ -61,13 +64,13 @@ export function useUpdates(allowStartupCheck: boolean, blocker: () => string) {
       .catch(() => {})
   }, [])
   useEffect(() => {
-    if (!allowStartupCheck || !automatic) return
+    if (storeManaged || skipAutoUpdate || !automatic) return
     const timer = window.setTimeout(() => {
       const age = Date.now() - read(lastCheckKey, 0)
       if (age < 0 || age >= 86_400_000) void check(true)
     }, 5000)
     return () => clearTimeout(timer)
-  }, [allowStartupCheck, automatic, check])
+  }, [storeManaged, skipAutoUpdate, automatic, check])
 
   async function install() {
     if (operation.current || !release || blocker()) return
@@ -86,6 +89,7 @@ export function useUpdates(allowStartupCheck: boolean, blocker: () => string) {
     }
   }
   return {
+    storeManaged,
     automatic,
     setAutomatic,
     current,
@@ -127,15 +131,26 @@ export function UpdateNotice({ updates, show }: { updates: Updates; show: () => 
 
 export function UpdateSettings({ updates: u }: { updates: Updates }) {
   const checking = u.phase === 'checking'
+  const version = (
+    <div>
+      <b>FastHeifViewer</b>
+      <div className="update-current muted">
+        {t('当前版本')} · {u.current || '—'}
+      </div>
+    </div>
+  )
+  if (u.storeManaged) {
+    return (
+      <section className="updates">
+        <div className="settings-row">{version}</div>
+        <p role="status">{t('请在 Microsoft Store 中检查更新。')}</p>
+      </section>
+    )
+  }
   return (
     <section className="updates">
       <div className="settings-row">
-        <div>
-          <b>FastHeifViewer</b>
-          <div className="update-current muted">
-            {t('当前版本')} · {u.current || '—'}
-          </div>
-        </div>
+        {version}
         <button
           className="button"
           data-action="check-update"

@@ -26,7 +26,8 @@ function mockUpdates() {
         if (!mock.intercepted || res.headers.get('Tauri-Response') !== 'ok') return res
         const startup = await res.json()
         mock.privateProfile = startup.skipAutoUpdate
-        return reply({ ...startup, skipAutoUpdate: false })
+        mock.nativeStoreManaged = startup.storeManaged
+        return reply({ ...startup, skipAutoUpdate: false, storeManaged: sessionStorage.mockStore === '1' })
       }
       case 'check_update':
         mock.checks++
@@ -91,6 +92,7 @@ try {
   await wait('!!document.querySelector(".tile canvas")')
   await command('Page.addScriptToEvaluateOnNewDocument', { source: '(' + mockUpdates.toString() + ')()' })
   await reload()
+  assert.equal(await e('mockUpdates.nativeStoreManaged'), false)
   await wait('mockUpdates.checks===1')
   await settings()
   assert.equal(await e(el(automatic) + '.checked'), true)
@@ -169,6 +171,18 @@ try {
   await wait('document.querySelector(".update-progress")?.innerText.includes("正在重启")')
   assert.equal(await e(el('.dialog-title button') + '.disabled'), true)
   console.log('PASS install lock, signature rejection, retry and simulated restart handoff')
+
+  await e(`sessionStorage.mockStore='1'
+    localStorage.removeItem('fhv.last-update-check')
+    localStorage.removeItem('fhv.auto-update')`)
+  await reload()
+  await settings()
+  await wait('document.querySelector(".updates")?.innerText.includes("Microsoft Store")')
+  assert.match(await e(el('.update-current') + '.innerText'), /\d+\.\d+\.\d+/)
+  assert.equal(await e('!!document.querySelector("' + [check, install, automatic].join(',') + '")'), false)
+  await delay(5200)
+  assert.equal(await e('mockUpdates.checks + mockUpdates.installs + mockUpdates.links'), 0)
+  console.log('PASS simulated Store mode has no direct update controls or automatic checks')
 } catch (error) {
   await view?.screenshot(path.join(out, 'ui-tests/update-error.png')).catch(() => {})
   throw error

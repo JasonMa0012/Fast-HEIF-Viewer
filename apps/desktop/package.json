@@ -1,7 +1,7 @@
 {
   "name": "fast-heif-viewer",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -12,6 +12,8 @@
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
     "tauri:dev": "tauri dev",
     "tauri:build": "node scripts/build.mjs && node scripts/package.mjs",
+    "tauri:portable": "node scripts/build.mjs && node scripts/package.mjs --portable-only",
+    "package:msix": "pwsh -NoProfile -File ../../tools/package-msix.ps1",
     "notices": "node scripts/notices.mjs",
     "notices:check": "node scripts/notices.mjs --check",
     "test:loupe": "node scripts/verify-loupe.mjs",
@@ -24,11 +26,12 @@
     "test:images": "pwsh -NoProfile -File ../../tests/images.ps1",
     "test:languages": "node --experimental-strip-types scripts/verify-languages.mjs",
     "test:updates": "pwsh -NoProfile -File ../../tools/test-update.ps1 && node scripts/verify-update-ui.mjs",
+    "test:installer": "pwsh -NoProfile -File ../../tools/test-installer.ps1",
     "test:acr": "node scripts/verify-acr.mjs",
     "benchmark": "node scripts/benchmark.mjs",
     "format": "prettier --write src scripts && cargo fmt --manifest-path src-tauri/Cargo.toml",
     "verify:unit": "npm run lint && npm run test:model && npm run build && npm run test:rust && npm run notices:check && cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
-    "verify": "npm run verify:unit && npm run tauri:build && npm run test:images && npm run test:ui && npm run test:canon && npm run test:loupe && npm run test:loading && npm run test:appearance && npm run test:files && npm run test:without-plugins && npm run test:languages && npm run test:updates"
+    "verify": "npm run verify:unit && npm run tauri:build && npm run test:installer && npm run package:msix -- -Preview && npm run test:images && npm run test:ui && npm run test:canon && npm run test:loupe && npm run test:loading && npm run test:appearance && npm run test:files && npm run test:without-plugins && npm run test:languages && npm run test:updates"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.3",

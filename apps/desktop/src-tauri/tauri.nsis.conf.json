@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "active": true,
+    "resources": {
+      "../../../out/FastHeifViewer/plugins/Canon.dll": "plugins/Canon.dll",
+      "../../../out/FastHeifViewer/使用说明.md": "使用说明.md",
+      "../../../out/FastHeifViewer/LICENSE": "LICENSE",
+      "../../../out/FastHeifViewer/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt"
+    }
+  }
+}

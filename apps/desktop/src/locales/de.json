@@ -344,6 +344,7 @@
   "发现新版本 {version}": "Version {version} verfügbar",
   "关闭更新提示": "Update-Hinweis schließen",
   "当前版本": "Aktuelle Version",
+  "请在 Microsoft Store 中检查更新。": "Suchen Sie im Microsoft Store nach Updates.",
   "正在检查更新…": "Suche nach Updates…",
   "检查更新": "Nach Updates suchen",
   "启动时自动检查更新（每天最多一次）": "Beim Start nach Updates suchen (höchstens einmal täglich)",

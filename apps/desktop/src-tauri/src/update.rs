@@ -1,4 +1,4 @@
-//! Portable Windows updates. The WebView can neither supply a URL nor choose the install directory.
+//! Only unpackaged installs may use the signed ZIP updater.
 use crate::worker;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,6 +10,8 @@ use std::{
 use windows::{
     core::w,
     Win32::{
+        Foundation::{APPMODEL_ERROR_NO_PACKAGE, WIN32_ERROR},
+        Storage::Packaging::Appx::GetCurrentPackageFullName,
         System::Threading::CREATE_NO_WINDOW,
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
@@ -18,6 +20,21 @@ use windows::{
 const SCRIPT: &str = include_str!("update.ps1");
 const PUBLIC: &str = include_str!("update-public.xml");
 static PENDING: Mutex<Option<String>> = Mutex::new(None);
+
+// A zero-sized query returns ERROR_INSUFFICIENT_BUFFER for a packaged process.
+// Only an explicit "no package" permits a direct download or file replacement.
+fn allow_direct_update(status: WIN32_ERROR) -> Result<(), String> {
+    if status == APPMODEL_ERROR_NO_PACKAGE {
+        Ok(())
+    } else {
+        Err("managed".into())
+    }
+}
+
+pub fn direct_updates() -> Result<(), String> {
+    let mut length = 0;
+    allow_direct_update(unsafe { GetCurrentPackageFullName(&mut length, None) })
+}
 
 #[derive(Serialize, Deserialize)]
 pub struct Update {
@@ -29,6 +46,7 @@ pub struct Update {
 }
 
 fn helper(app: &tauri::AppHandle, action: &str) -> Result<Command, String> {
+    direct_updates()?;
     let system =
         std::path::PathBuf::from(std::env::var_os("SystemRoot").ok_or("install")?).join("System32");
     let mut cmd = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
@@ -109,6 +127,7 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn open_releases() -> Result<(), String> {
+    direct_updates()?;
     let result = unsafe {
         ShellExecuteW(
             None,
@@ -123,4 +142,24 @@ pub fn open_releases() -> Result<(), String> {
         return Err("network".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
+    };
+
+    #[test]
+    fn direct_update_requires_an_explicit_unpacked_process() {
+        assert!(allow_direct_update(APPMODEL_ERROR_NO_PACKAGE).is_ok());
+        for status in [
+            ERROR_SUCCESS,
+            ERROR_INSUFFICIENT_BUFFER,
+            ERROR_ACCESS_DENIED,
+        ] {
+            assert_eq!(allow_direct_update(status).unwrap_err(), "managed");
+        }
+    }
 }

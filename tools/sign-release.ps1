@@ -35,6 +35,11 @@ try {
     throw 'Expected matching stable release versions'
   }
   $zip = Get-Item "$root/out/FastHeifViewer.zip"
+  $setup = Get-Item "$root/out/FastHeifViewer_${version}_x64-setup.exe"
+  if ($setup.VersionInfo.ProductVersion -cne $version -or $setup.VersionInfo.ProductName -cne 'FastHeifViewer') {
+    throw 'Installer version or product mismatch'
+  }
+  $setupHash = (Get-FileHash -LiteralPath $setup.FullName).Hash.ToLowerInvariant()
   if ((Get-Item "$root/out/FastHeifViewer/FastHeifViewer.exe").VersionInfo.ProductVersion -cne $version) {
     throw 'Executable version mismatch'
   }
@@ -53,12 +58,15 @@ try {
     }
   } finally { $archive.Dispose() }
   $hash = (Get-FileHash -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
-  $payload = [ordered]@{ product='FastHeifViewer-win-x64'; version=$version; notes=$Notes; sha256=$hash; size=$zip.Length }
+  $payload = [ordered]@{
+    product='FastHeifViewer-win-x64'; version=$version; notes=$Notes; sha256=$hash; size=$zip.Length
+    setupSha256=$setupHash; setupSize=$setup.Length
+  }
   $data = [Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Compress))
   $signature = $rsa.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
   $envelope = [ordered]@{ payload=[Convert]::ToBase64String($data); signature=[Convert]::ToBase64String($signature) }
   $envelope | ConvertTo-Json -Compress | Set-Content -LiteralPath "$root/out/latest.json" -Encoding utf8NoBOM
-  "$hash  FastHeifViewer.zip" | Set-Content -LiteralPath "$root/out/SHA256SUMS.txt" -Encoding ascii
+  "$hash  FastHeifViewer.zip", "$setupHash  $($setup.Name)" | Set-Content -LiteralPath "$root/out/SHA256SUMS.txt" -Encoding ascii
   Write-Host "Signed FastHeifViewer v$version ($hash)"
 } finally {
   $rsa.Dispose()

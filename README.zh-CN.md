@@ -1,19 +1,19 @@
 # Fast HEIF Viewer
 
-[English](README.md) · **简体中文** · [下载 Windows x64 便携版](https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases/latest/download/FastHeifViewer.zip) · [版本记录](https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases)
+[English](README.md) · **简体中文** · [Windows x64 版本页](https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases) · [便携 ZIP](https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases/latest/download/FastHeifViewer.zip)
 
 一款面向佳能 HDR PQ HIF 的 Windows 选片工具。直接浏览本地或 NAS 文件夹，检查曝光和焦点，给连拍打星、标色，再把选中的照片交给外部编辑器。无需导入图库或注册账户。
 
 ## 快速开始
 
-1. 将 **FastHeifViewer.zip** 解压到有写入权限的本地目录，保留 `plugins/Canon.dll` 的目录结构。
-2. 启动 **FastHeifViewer.exe**。从应用菜单打开文件夹，也可以在命令行传入文件夹或单张照片路径。
+1. 在版本页下载以 **`_x64-setup.exe`** 结尾的安装器。默认安装到当前用户目录，创建开始菜单入口，桌面快捷方式可选。如需便携使用，将 **FastHeifViewer.zip** 解压到单独的可写目录，保留 `plugins/Canon.dll` 的目录结构。
+2. 从开始菜单启动，或运行 **FastHeifViewer.exe**。从应用菜单打开文件夹，也可以在命令行传入文件夹或单张照片路径。
 3. 在网格中按住 **Ctrl**，滚轮向上放大缩略图，向下缩小。底部滑块会同步更新，程序会记住行高。
 4. 双击照片进入全屏，单击在「适合」和 100% 间切换，按住拖动平移。全屏滚轮默认缩放，首次使用可选翻页，也可在「设置 → 通用」修改。方向键翻页，底栏可改星级和色标。按 **1–5** 打星、**0** 清除星级。在右栏筛选需要保留的照片。
 
 ### 运行环境
 
-- Windows 11 x64 和 Microsoft Edge WebView2 运行时。便携版无需安装 Node、Rust、Python 或 Visual Studio。
+- Windows 11 x64 和 Microsoft Edge WebView2 运行时。安装版和便携版均无需安装 Node、Rust、Python 或 Visual Studio。
 - 浏览采用 HEVC 编码的 HIF / HEIC 需要 HEIF 图像扩展和兼容的 HEVC 解码器。RAW 预览取决于系统 WIC 解码器。其他文件显示资源管理器的缩略图或图标。
 - HDR 输出需要兼容的显卡驱动和显示器，并在 Windows 中开启 HDR。SDR 屏幕使用色调映射。安装包不含商业解码器、Adobe 程序或相机厂商 SDK。
 
@@ -38,6 +38,8 @@
 
 ## 中国大陆与自动更新
 
+安装版和便携版共用偏好和签名更新渠道。可从 Windows「设置 → 应用 → 已安装的应用」卸载安装版。保留共享偏好时，请勿勾选删除应用数据。若更新页显示 Microsoft Store 提示，请在商店检查更新。
+
 在「设置 → 更新」可手动检查，亦可关闭启动时每天最多一次的自动检查。发现新版后，由你点击「下载并重启」。请先退出其他实例。程序验证清单签名及 ZIP 摘要，通过后才替换程序文件。更新检查不上传照片或 EXIF。
 
 Windows 区域为中国大陆时优先尝试 GitHub 加速线路，失败后直连 GitHub。其他区域优先直连。更新使用系统代理和 Windows PowerShell。详见[线路、签名与故障恢复](docs/releases.md)。
@@ -54,7 +56,7 @@ Windows 区域为中国大陆时优先尝试 GitHub 加速线路，失败后直�
 .\_Release.bat
 ```
 
-三个脚本分别用于按锁文件安装依赖并检查、启动开发版、在 `out/` 生成便携包。[Windows CI](.github/workflows/windows.yml) 使用合成样本。安装 HEIF 与 HEVC 解码支持后，可在交互式 Windows 桌面的 `apps/desktop` 目录运行 `npm run verify`。详见[测试说明](docs/testing.md)、[WIC 后端](native/windows/README.md)与[佳能预览插件](native/canon/README.md)。
+三个脚本分别用于按锁文件安装依赖并检查、启动开发版、在 `out/` 生成 NSIS 安装器和便携 ZIP。另可按[发布说明](docs/releases.md)生成未签名的 MSIX 预览包。[Windows CI](.github/workflows/windows.yml) 使用合成样本。安装 HEIF 与 HEVC 解码支持后，可在交互式 Windows 桌面的 `apps/desktop` 目录运行 `npm run verify`。详见[测试说明](docs/testing.md)、[WIC 后端](native/windows/README.md)与[佳能预览插件](native/canon/README.md)。
 
 ## 许可
 
