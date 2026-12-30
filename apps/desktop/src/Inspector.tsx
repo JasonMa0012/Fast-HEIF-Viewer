@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ChartNoAxesCombined,
   Star,
-  X,
   SlidersHorizontal,
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -15,7 +14,7 @@ import { Section } from './Folders'
 import { distribution, exposure, histogramAxis, referenceWhite } from './histogram'
 import './histogram.css'
 import { request } from './pixels'
-import { Stars } from './Viewer'
+import { Stars, ColorLabels } from './Viewer'
 import {
   all,
   labels,
@@ -206,23 +205,7 @@ function Rating({ photo: p, count, editable, writeMode, setWriteMode, locked, ra
     >
       <div className="rate-body">
         <Stars value={p?.rating} rate={rate} disabled={!editable} />
-        <div className="colors">
-          {Object.entries(labels).map(([name, c]) => (
-            <button
-              key={name}
-              disabled={!editable}
-              data-label={name}
-              aria-pressed={p?.label === name}
-              title={caption(colorNames[name])}
-              onClick={() => label(name)}
-            >
-              <i style={{ background: c }}>{p?.label === name && <Check />}</i>
-            </button>
-          ))}
-          <button title={t('清除色标')} data-label="" onClick={() => label('')} disabled={!editable}>
-            <X />
-          </button>
-        </div>
+        <ColorLabels value={p?.label} label={label} disabled={!editable} />
         {(p?.problem || p?.error) && <small className="warning">{errorText(p.problem || p.error)}</small>}
         <div
           className="segmented write-mode"

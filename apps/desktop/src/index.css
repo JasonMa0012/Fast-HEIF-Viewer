@@ -655,6 +655,36 @@ select {
   background: var(--input);
   border-radius: 5px;
 }
+.assist-status,
+.va-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+.va-badge {
+  line-height: 20px;
+  color: var(--muted);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--stroke);
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-weight: 600;
+}
+.va-badge svg {
+  width: 14px;
+  height: 14px;
+}
+.assist-status[data-va='active'] .va-badge {
+  color: var(--pink);
+  background: var(--soft);
+  box-shadow: none;
+}
+.assist-status[data-va='active'] {
+  color: var(--green);
+}
 .mode {
   color: var(--pink);
   font-weight: 600;
@@ -675,39 +705,110 @@ select {
   place-items: center;
 }
 .image-stage {
-  position: relative;
-  touch-action: none;
-}
-/* A cached zoom frame may replace the canvas between clicks. Keep the
-   double-click and pan target on the stable stage. */
-.image-stage > .picture {
-  pointer-events: none;
-}
-.float {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  border-radius: 50%;
-  background: #0006;
-  padding: 10px;
-  color: #fff;
-  opacity: 0.12;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
 }
-.lightbox:hover .float {
-  opacity: 0.8;
+.zoom-plane {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: 0 0;
+  pointer-events: none;
+  will-change: transform;
 }
-.float.back {
-  left: 16px;
-}
-.float.next {
-  right: 16px;
+.raster > .base,
+.raster > .detail {
+  position: absolute;
+  inset: 0;
 }
 .loupe-controls {
-  gap: 14px;
+  flex: none;
+  gap: clamp(5px, 1.1vw, 14px);
   padding: 5px 14px;
   background: var(--bar);
   font-variant-numeric: tabular-nums;
   color: var(--muted);
+}
+.loupe-controls > div {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  white-space: nowrap;
+}
+.loupe-file,
+.loupe-status {
+  flex: 1 1 0;
+}
+.loupe-file {
+  min-width: 0;
+}
+.loupe-status {
+  justify-content: flex-end;
+}
+.loupe-marks {
+  flex: none;
+}
+.loupe-controls .colors button {
+  flex: none;
+  width: 28px;
+}
+.loupe-controls .zoom-state {
+  min-width: 78px;
+}
+@media (max-width: 980px) {
+  .loupe-controls {
+    padding: 4px 6px;
+    gap: 5px;
+  }
+  .loupe-controls .colors button,
+  .loupe-controls .stars button {
+    width: 23px;
+  }
+  .loupe-controls [data-canon-active],
+  footer [data-canon-active] {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  .loupe-controls {
+    flex-wrap: wrap;
+  }
+  .loupe-controls .divider {
+    display: none;
+  }
+  .loupe-controls .loupe-file {
+    min-width: 84px;
+  }
+  .loupe-controls .loupe-status {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+}
+.dialog:has(.wheel-choice) {
+  width: min(380px, 90vw);
+}
+.wheel-choice {
+  display: grid;
+  gap: 14px;
+  padding-top: 8px;
+}
+.wheel-choice .segmented {
+  display: flex;
+}
+.wheel-choice .segmented button {
+  flex: 1;
+  min-height: 36px;
+}
+.wheel-choice p {
+  margin: 0;
+}
+.wheel-choice .primary {
+  justify-self: end;
+  min-width: 82px;
 }
 .popup,
 .dialog {
@@ -820,6 +921,96 @@ hr {
   min-height: 30px;
   min-width: 160px;
   max-width: 65%;
+}
+.plugin-row {
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  margin: 8px 0;
+  overflow: hidden;
+  background: var(--raised);
+}
+.plugin-header,
+.plugin-default {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.plugin-header button {
+  min-width: 0;
+  flex: 1;
+  justify-content: flex-start;
+  gap: 9px;
+  min-height: 44px;
+  padding: 8px 10px;
+}
+.plugin-header button svg:first-child {
+  color: var(--muted);
+  transition: transform 0.12s;
+}
+.plugin-header [aria-expanded='true'] svg:first-child {
+  transform: rotate(90deg);
+}
+.plugin-header:has(:checked) svg:nth-child(2) {
+  color: var(--pink);
+}
+.plugin-header strong {
+  flex-shrink: 0;
+  max-width: 50%;
+  font-weight: 600;
+}
+.plugin-header .muted,
+.plugin-default,
+.plugin-info {
+  font-size: var(--text-small);
+}
+.plugin-switch {
+  flex: none;
+  margin: 0 14px 0 0;
+}
+.plugin-switch:focus-visible {
+  outline: 2px solid var(--pink);
+  outline-offset: 3px;
+}
+.plugin-default {
+  margin: 15px 0 0;
+  color: var(--muted);
+}
+.plugin-default svg {
+  color: var(--green);
+}
+.plugin-info,
+.canon-settings {
+  margin: 0;
+  background: var(--panel);
+  border: 0;
+  border-top: 1px solid var(--stroke);
+  min-width: 0;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
+}
+.canon-settings {
+  padding-top: 4px;
+}
+.canon-settings:disabled,
+.plugin-switch:disabled {
+  opacity: 0.55;
+}
+.canon-settings .settings-row {
+  min-height: 42px;
+  gap: 8px;
+}
+.canon-settings .settings-row select {
+  width: min(55%, 245px);
+}
+.canon-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+.canon-footer span {
+  flex: 1 1 230px;
 }
 .settings-row input[type='checkbox'] {
   flex: none;
@@ -1461,13 +1652,6 @@ dl div {
   }
   .welcome h1 {
     font-size: min(1.6rem, 6vw);
-  }
-  .loupe-controls {
-    gap: 5px;
-    flex-wrap: wrap;
-  }
-  .loupe-controls .filename {
-    flex: 1;
   }
 }
 @media (max-height: 680px) {

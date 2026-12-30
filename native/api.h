@@ -32,6 +32,17 @@ int32_t fhv_info(const wchar_t* path, FhvInfo* out);
 uint32_t fhv_hdr(void* hwnd); // nonzero if current output has HDR active
 uint32_t fhv_white(void* hwnd); // Windows SDR white in nits
 }
+// Optional Canon extension. All V2 requests and exports keep their layout.
+// camera: 0 = file, otherwise a 1-based catalog index. type 1..3 overrides
+// camera and selects an explicit peak. Zero lanes benchmarks local paths.
+struct FhvCanonOptions { uint32_t camera, type, peak, optimized, lanes; };
+struct FhvCanonResult { uint32_t type, peak, lanes, device; }; // 0 = CPU, 1 = D3D11
+using FhvCancelled = uint32_t (*)(const void*);
+using FhvCanonPreview = int32_t (*)(const wchar_t*, const FhvRequest*, const FhvCanonOptions*,
+                                    FhvCancelled, const void*, FhvImage*, FhvCanonResult*);
+// Call fhv_canon_release_v1 after joining preview jobs and before FreeLibrary.
+using FhvCanonRelease = void (*)();
+// fhv_canon_assist_v1: only S_OK replaces a previously rendered preview.
 // DLL exports, use extern "C" __declspec(dllexport). The host calls these from multiple threads.
 // uint32_t fhv_version() => FHV_ABI_VERSION
 // int32_t fhv_probe(const wchar_t* path, FhvInfo* out)  (EXIF text optional)

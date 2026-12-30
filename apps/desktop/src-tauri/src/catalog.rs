@@ -107,6 +107,8 @@ pub struct Photo {
     #[serde(skip)]
     key: String,
     #[serde(skip)]
+    initial_stamp: (u64, u64, u64),
+    #[serde(skip)]
     changed: std::sync::atomic::AtomicBool,
 }
 #[derive(Serialize)]
@@ -119,7 +121,7 @@ pub struct Album {
     pub entries: Vec<Photo>,
     pub focus: usize,
     #[serde(skip)]
-    plugins: bool,
+    plugins: Vec<bool>,
 }
 pub struct Store {
     pub engines: Backends,
@@ -320,7 +322,8 @@ impl Store {
     pub fn open(
         &self,
         path: PathBuf,
-        plugins: bool,
+        default_enabled: bool,
+        exceptions: &[String],
         generation: u64,
     ) -> Result<Arc<Album>, String> {
         let target = std::path::absolute(path).map_err(|e| e.to_string())?;
@@ -363,6 +366,16 @@ impl Store {
         sort_by_name(&mut files, |(p, _, _)| p);
         sort_by_name(&mut folders, |s| Path::new(s));
         let names: Vec<_> = self.engines.loaded.iter().map(|p| &p.name).collect();
+        // Keep backend indices stable even if earlier DLLs are disabled.
+        let plugins: Vec<bool> = names
+            .iter()
+            .map(|name| default_enabled ^ exceptions.contains(&name.to_lowercase()))
+            .collect();
+        // Reuse pre-existing all-on/all-off cache entries.
+        let selection = match plugins.first() {
+            Some(first) if plugins.iter().any(|p| p != first) => format!("{plugins:?}"),
+            first => first.unwrap_or(&default_enabled).to_string(),
+        };
         let entries = files
             .into_iter()
             .map(|(path, (bytes, time, created), regular)| {
@@ -378,7 +391,7 @@ impl Store {
                 let key = format!(
                     "{:x}",
                     Sha256::digest(format!(
-                        "v4|{path:?}|{bytes}|{time}|{created}|{sidecar:?}|{plugins}|{names:?}|{unique}"
+                        "v4|{path:?}|{bytes}|{time}|{created}|{sidecar:?}|{selection}|{names:?}|{unique}"
                     ))
                 );
                 Photo {
@@ -390,6 +403,7 @@ impl Store {
                     path,
                     unique,
                     key,
+                    initial_stamp: (bytes,time,created),
                     scan: Mutex::default(),
                     history: Mutex::default(),
                     changed: false.into(),
@@ -445,7 +459,7 @@ impl Store {
         Ok(entry.summary(id))
     }
     fn read(&self, a: &Album, p: &Photo) -> Scan {
-        let attr = self.engines.probe(&p.path, a.plugins);
+        let attr = self.engines.probe(&p.path, &a.plugins);
         let xmp = attr.as_ref().ok().and_then(|i| i.xmp);
         let record = metadata::load_indexed(&p.path, xmp, p.unique, p.sidecar);
         // A missing codec is normal. The preview path falls back to Explorer.
@@ -506,12 +520,73 @@ impl Store {
         if edit.mode == metadata::WriteMode::Original && expected.revision() != record.revision() {
             p.changed.store(true, Ordering::Release);
             // Generic property handlers can reorganize the file even when pixels stay untouched.
-            scan.attr = self.engines.probe(&p.path, a.plugins).ok();
+            scan.attr = self.engines.probe(&p.path, &a.plugins).ok();
         }
         scan.record = Some(record);
         scan.error = None;
         Ok(scan.summary(id))
     }
+    pub fn canon_preview(
+        &self,
+        a: &Album,
+        id: usize,
+        req: Request,
+        options: imaging::CanonOptions,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Option<Vec<u8>> {
+        let p = a.entries.get(id)?;
+        let backend = self.engines.canon_id()?;
+        if !a.plugins[backend as usize - 1]
+            || !p.image
+            || p.raw
+            || req.hdr != 0
+            || req.edge > 16384
+            || (req.width == 0) != (req.height == 0)
+            || (req.width != 0 && req.edge != 0)
+            || u64::from(req.width) * u64::from(req.height) > 64_000_000
+            || cancel.load(Ordering::Relaxed)
+        {
+            return None;
+        }
+        // A secondary decode can run long after the first frame. Do not apply
+        // it to a different file that replaced this path while browsing.
+        let source = stamp(&fs::metadata(&p.path).ok()?);
+        let edited = p.changed.load(Ordering::Acquire);
+        if !edited && source != p.initial_stamp {
+            return None;
+        }
+        let disk = self.engines.loaded[backend as usize - 1]
+            .fingerprint
+            .as_ref()
+            .filter(|_| matches!(req.edge, 320 | 800 | 1620) && !edited)
+            .map(|plugin| {
+                // Isolate both the curve settings and the DLL actually loaded.
+                let hash = Sha256::digest(format!("canon-v1|{plugin}|{options:?}|{}", p.key));
+                format!("{hash:x}-{}-0.raw", req.edge)
+            });
+        if let Some(data) = disk
+            .as_ref()
+            .and_then(|name| self.cache.get(name, 32 + u64::from(req.edge).pow(2) * 4))
+        {
+            if data.len() >= 32
+                && data[12..16] == backend.to_le_bytes()
+                && valid_cache(&data[..data.len() - 16], &req)
+            {
+                return Some(data);
+            }
+        }
+        let bytes = self.engines.assist(&p.path, &req, &options, cancel)?;
+        if cancel.load(Ordering::Relaxed) || stamp(&fs::metadata(&p.path).ok()?) != source {
+            return None;
+        }
+        if let Some(name) = disk {
+            if valid_cache(&bytes[..bytes.len() - 16], &req) && !p.changed.load(Ordering::Acquire) {
+                self.cache.put(name, &bytes);
+            }
+        }
+        Some(bytes)
+    }
+
     pub fn preview(&self, a: &Album, id: usize, req: Request) -> Result<Vec<u8>, String> {
         let p = a.entry(id)?;
         let disk = (p.image
@@ -528,7 +603,7 @@ impl Store {
         {
             return Ok(data);
         }
-        let bytes = self.engines.decode(&p.path, &req, a.plugins, p.image)?;
+        let bytes = self.engines.decode(&p.path, &req, &a.plugins, p.image)?;
         if let Some(path) = disk {
             if valid_cache(&bytes, &req) {
                 self.cache.put(path, &bytes);
@@ -578,12 +653,12 @@ mod tests {
                 .success());
         }
         let store = Store::new(d.path().join("app"));
-        let a = store.open(d.path().join("b.HIF"), true, 0).unwrap();
+        let a = store.open(d.path().join("b.HIF"), true, &[], 0).unwrap();
         assert_eq!(a.entries.len(), 4);
         assert_eq!(a.entries[a.focus].name, "b.HIF");
         assert!(a.entries[a.focus].sidecar && !a.entries[a.focus].unique);
         assert!(a.entries[0].unique);
-        assert!(store.open(d.path().into(), true, 1).is_err());
+        assert!(store.open(d.path().into(), true, &[], 1).is_err());
         assert!(store.album(2).is_err());
         assert_eq!(fs::read(d.path().join("b.HIF")).unwrap(), b"unread");
     }
@@ -615,7 +690,7 @@ mod tests {
             fs::write(album.join(name), b"unread").unwrap();
         }
         let store = Store::new(d.path().join("app"));
-        let a = store.open(album.join("a2.CR3"), false, 0).unwrap();
+        let a = store.open(album.join("a2.CR3"), false, &[], 0).unwrap();
         assert_eq!(a.entries.len(), 5);
         let pos = |name| a.entries.iter().position(|p| p.name == name).unwrap();
         assert!(pos("a2.CR3") < pos("a10.NEF"));
@@ -655,7 +730,7 @@ mod tests {
             fs::write(d.path().join(name), b"unsupported").unwrap();
         }
         let store = Store::new(d.path().join("app"));
-        let a = store.open(d.path().to_owned(), false, 0).unwrap();
+        let a = store.open(d.path().to_owned(), false, &[], 0).unwrap();
         let mut req = Request::default();
         req.edge = 320;
         req.hdr = 1;

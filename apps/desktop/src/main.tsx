@@ -44,8 +44,11 @@ import {
   type Filter,
 } from './model'
 import { Grid, Loupe } from './Viewer'
+import type { WheelMode } from './zoom'
+import { AssistStatus, type Applied } from './Picture'
+import { pluginSettings, pluginEnabled, togglePlugin, type PluginSettings } from './plugins'
 import { textScalePreference, textScaleShortcut, uiScalePreference } from './textScale'
-import type { Display } from './Picture'
+import { canonOptions, canonSettings, defaultCanon } from './canon'
 import { Settings, Failures } from './Panels'
 import { UpdateNotice, useUpdates } from './Updates'
 import { Folders } from './Folders'
@@ -83,7 +86,14 @@ function WindowControls() {
   )
 }
 
-type Startup = { plugins: string[]; errors: string[]; path?: string; acr?: string; skipAutoUpdate?: boolean }
+type Startup = {
+  canon?: number | null
+  plugins: string[]
+  errors: string[]
+  path?: string
+  acr?: string
+  skipAutoUpdate?: boolean
+}
 const empty: Startup = { plugins: [], errors: [] }
 const qualities: Record<Quality, string> = {
   auto: '自动',
@@ -121,9 +131,12 @@ function App() {
       active = false
     }
   }, [uiScale])
+  const [wheelPreference, setWheel] = usePreference<WheelMode | null>('loupe-wheel', null)
+  const wheel = wheelPreference === 'page' || wheelPreference === 'zoom' ? wheelPreference : null
   const [quality, setQuality] = usePreference<Quality>('quality', 'auto')
   const [height, setHeight] = usePreference('row-height', 234)
-  const [enabled, setEnabled] = usePreference('plugins', true)
+  const [storedPlugins, setPlugins] = usePreference<boolean | PluginSettings>('plugins', true)
+  const plugins = useMemo(() => pluginSettings(storedPlugins), [storedPlugins])
   const [left, showLeft] = usePreference('left', true)
   const [right, showRight] = usePreference('right', true)
   const [advance, setAdvance] = usePreference('advance', false)
@@ -136,7 +149,15 @@ function App() {
   const [lastPath, setLastPath] = usePreference('last-path', read<string[]>('recent', [])[0] ?? '')
   const [editors, setEditors] = usePreference<Editor[] | null>('editors', null)
   const [boot, setBoot] = useState<Startup>(empty)
-  const [display, setDisplay] = useState<Display>({ hdr: false, white: 80 })
+  const [screen, setDisplay] = useState({ hdr: false, white: 80 })
+  const [storedCanon, setCanon] = usePreference('canon', defaultCanon)
+  const canon = useMemo(() => canonSettings(storedCanon), [storedCanon])
+  const [applied, report] = useState<Applied>()
+  const canonId = boot.canon && pluginEnabled(plugins, boot.plugins[boot.canon - 1]) ? boot.canon : undefined
+  const display = useMemo(
+    () => ({ ...screen, report, assist: canonOptions(canon, screen.hdr, canonId) }),
+    [screen, canon, canonId],
+  )
   const [album, setAlbum] = useState<Album | null>(null)
   const [busy, setBusy] = useState(false)
   const [settings, showSettings] = useState<number | null>(null)
@@ -175,7 +196,7 @@ function App() {
     announce,
     choose: (id) => setChosen(one(id)),
     refresh: async (file) => {
-      if (album) await navigate(file ?? album.root, enabled, true)
+      if (album) await navigate(file ?? album.root, plugins, true)
     },
   })
   const updates = useUpdates(boot !== empty && !boot.skipAutoUpdate, () => {
@@ -207,7 +228,7 @@ function App() {
     void app.setFullscreen(on).catch((e) => announce(errorText(e)))
     if (!on) scrollToFocus((x) => x + 1)
   }
-  async function navigate(path: string, plugin = enabled, refresh = false) {
+  async function navigate(path: string, plugin = plugins, refresh = false) {
     if (files.locked.current && !refresh) return
     if (ref.current?.pending) {
       announce(t('正在写入，请稍后再切换目录'))
@@ -217,8 +238,13 @@ function App() {
     setBusy(true)
     closeMenu()
     try {
-      const next = await invoke<Album>('open_album', { path, plugins: plugin })
+      const next = await invoke<Album>('open_album', {
+        path,
+        plugins: plugin.defaultEnabled,
+        pluginExceptions: plugin.exceptions,
+      })
       if (ticket !== serial.current) return
+      if (plugin !== plugins) setPlugins(plugin)
       ref.current?.stop()
       queue.configure(loadOptions.current, next.medium)
       const s = new Session(next, setAlbum, announce, writeMode)
@@ -538,7 +564,7 @@ function App() {
           step(order.length)
           break
         case 'F5':
-          if (!e.repeat) void navigate(album.root, enabled, true)
+          if (!e.repeat) void navigate(album.root, plugins, true)
           break
         case 'Tab':
           if (!loupe) {
@@ -555,6 +581,15 @@ function App() {
     window.addEventListener('keydown', handle)
     return () => window.removeEventListener('keydown', handle)
   })
+  const active =
+    applied && applied.album === album?.id && applied.id === focus && display.assist ? applied : undefined
+  const recognized = !!(
+    photo?.pq &&
+    photo.image &&
+    !photo.raw &&
+    ((boot.canon && photo.backend === boot.plugins[boot.canon - 1]) ||
+      (/^canon\b/i.test(photo.details?.camera ?? '') && /\.(hif|heif|heic)$/i.test(photo.name)))
+  )
   const controls = { album: album!, order, focus, quality, display, loading }
   return (
     <main
@@ -729,6 +764,7 @@ function App() {
             ))}
           </select>
         </label>
+        {!loupe && <AssistStatus active={active} recognized={recognized} />}
         <span className="mode" data-display={display.hdr ? 'hdr' : 'sdr'} title={t('自动跟随当前屏幕')}>
           <Monitor />
           {display.hdr ? 'HDR' : 'SDR'}
@@ -736,6 +772,12 @@ function App() {
       </footer>
       {loupe && !!photo && album && (
         <Loupe
+          active={active}
+          recognized={recognized}
+          wheel={wheel}
+          setWheel={setWheel}
+          editable={editable && !files.working}
+          label={(label) => session?.change([focus], { label })}
           {...controls}
           change={step}
           photo={photo}
@@ -765,7 +807,7 @@ function App() {
           navigate={navigate}
           pick={pick}
           view={() => view(true)}
-          reload={() => album && navigate(album.root, enabled, true)}
+          reload={() => album && navigate(album.root, plugins, true)}
           undo={() => session?.undo()}
           rate={rate}
           change={(v) => session?.change(selected, v)}
@@ -776,6 +818,8 @@ function App() {
       {conversion && <ConfirmConversion request={conversion} close={() => confirmConversion(null)} />}
       {settings !== null && (
         <Settings
+          wheel={wheel ?? 'zoom'}
+          setWheel={setWheel}
           initialTab={settings}
           loading={loading}
           cachePath={cachePath}
@@ -793,12 +837,17 @@ function App() {
           uiScale={uiScale}
           setUIScale={setUIScale}
           plugins={boot.plugins}
+          canonId={boot.canon}
+          canon={canon}
+          setCanon={setCanon}
           errors={boot.errors}
-          enabled={enabled}
-          setEnabled={(v) => {
-            if (pending) return
-            setEnabled(v)
-            if (album) void navigate(album.root, v)
+          pluginSettings={plugins}
+          pluginLocked={!!pending || busy || files.working}
+          togglePlugin={(name) => {
+            if (pending || busy || files.locked.current) return
+            const next = togglePlugin(plugins, name)
+            if (album) void navigate(album.root, next, true)
+            else setPlugins(next)
           }}
           editors={external}
           setEditors={setEditors}

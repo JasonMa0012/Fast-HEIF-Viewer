@@ -10,12 +10,16 @@ $options += @('-shell', "$root\native\api.h")
 
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (!$vs) { $vs = & $vswhere -latest -products '*' -requires 'Microsoft.VisualStudio.Component.VC.*x86.x64*' -property installationPath }
 if (!$vs) { throw 'MSVC x64 toolchain missing.' }
 $tools = Get-ChildItem -Directory -LiteralPath "$vs\VC\Tools\MSVC" |
     Where-Object { Test-Path -LiteralPath "$($_.FullName)\bin\Hostx64\x64\cl.exe" } |
     Sort-Object { [Version]$_.Name } -Descending | Select-Object -First 1
 $vc = $tools.FullName
-$kits = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10
+$kits = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10 -ErrorAction SilentlyContinue
+if (!$kits -or !(Test-Path -LiteralPath "$kits\Include")) {
+    $kits = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -Name KitsRoot10
+}
 $sdk = Get-ChildItem -Directory -LiteralPath "$kits\Include" |
     Where-Object { $_.Name -like '10.*' -and (Test-Path -LiteralPath "$($_.FullName)\um\wincodec.h") } |
     Sort-Object { [Version]$_.Name } -Descending | Select-Object -First 1

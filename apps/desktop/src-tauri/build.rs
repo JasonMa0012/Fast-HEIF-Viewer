@@ -42,15 +42,43 @@ fn main() {
             .expect("Cargo profile directory")
             .join("plugins");
         fs::create_dir_all(&plugins).unwrap();
-        let mut cmd = build.static_crt(true).get_compiler().to_command();
+        let tables = std::process::Command::new("node")
+            .arg("../../../native/canon/tables.cjs")
+            .arg(out.join("canon_tables.inc"))
+            .status()
+            .unwrap();
+        println!("cargo:rerun-if-changed=../src/canon-models.json");
+        assert!(tables.success(), "Canon table generation failed");
+        let compiler = build.static_crt(true).get_compiler();
+        let mut cmd = compiler.to_command();
+        // Some MSVC environments only put the C WinRT headers on INCLUDE.
+        let include = compiler
+            .get_envs()
+            .rev()
+            .find(|(name, _)| name.eq_ignore_ascii_case("INCLUDE"))
+            .map(|(_, paths)| paths.to_os_string())
+            .or_else(|| env::var_os("INCLUDE"));
+        for path in include.iter().flat_map(env::split_paths) {
+            let dir = path.with_file_name("cppwinrt");
+            if dir.join("winrt/Windows.ApplicationModel.h").exists() {
+                cmd.arg(format!("/I{}", dir.display()));
+                break;
+            }
+        }
+        cmd.arg(format!("/I{}", out.display()));
         cmd.current_dir(&out)
-            .args(["/LD", "/O2", "/DNDEBUG", "/Fe:Canon.dll"]);
+            .args(["/LD", "/O2", "/DNDEBUG", "/fp:precise", "/Fe:Canon.dll"]);
         for path in files {
             let src = Path::new(&path).canonicalize().unwrap();
             cmd.arg(src.to_string_lossy().trim_start_matches(r"\\?\"));
         }
         let status = cmd
-            .args(["ole32.lib", "/link", "/INCREMENTAL:NO"])
+            .args([
+                "ole32.lib",
+                "/link",
+                "/INCREMENTAL:NO",
+                "/DELAYLOAD:mfplat.dll",
+            ])
             .status()
             .unwrap();
         assert!(status.success(), "Canon DLL failed to build");

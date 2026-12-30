@@ -201,7 +201,7 @@ try {
   await wait('!!' + query('.loupe[data-zoom=true] .picture[data-state=ready] canvas[data-edge="0"]'))
   const dimensions = () =>
     e(`(()=>{
-    const c=document.querySelector('.loupe canvas'), r=c.getBoundingClientRect()
+    const c=document.querySelector('.loupe .detail canvas'), r=c.getBoundingClientRect()
     return [c.width,c.height,Math.round(r.width*devicePixelRatio),Math.round(r.height*devicePixelRatio)]
   })()`)
   const expected = [480, 320, 480, 320]

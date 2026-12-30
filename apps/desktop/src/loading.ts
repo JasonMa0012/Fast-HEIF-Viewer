@@ -31,6 +31,7 @@ export function limits(value?: Partial<Limits> | null): Limits {
 type Work = {
   priority: number
   large?: boolean
+  assist?: boolean
   run: () => Promise<void>
 }
 
@@ -145,6 +146,7 @@ export class LoadQueue {
   private waiting = new Set<Work>()
   private active = 0
   private large = false
+  private converting = false
   private scheduled = false
   private tuner = new PreviewTuner(limits(), 'fixed')
   private listeners = new Set<() => void>()
@@ -196,6 +198,7 @@ export class LoadQueue {
         let next: Work | undefined
         for (const item of this.waiting) {
           if (item.large && this.large) continue
+          if (item.assist && this.converting) continue
           if (this.active >= this.tuner.plan.parallel && item.priority >= 3) continue
           if (!next || item.priority < next.priority) next = item
         }
@@ -203,9 +206,11 @@ export class LoadQueue {
         this.waiting.delete(next)
         this.active++
         if (next.large) this.large = true
+        if (next.assist) this.converting = true
         void next.run().finally(() => {
           this.active--
           if (next.large) this.large = false
+          if (next.assist) this.converting = false
           this.wake()
         })
       }

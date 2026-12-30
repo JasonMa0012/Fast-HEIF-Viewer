@@ -340,9 +340,14 @@ public:
     const Item& main() const { return items.at(primaryId); }
     const Item& tile(size_t index) const { return items.at(tiles.at(index)); }
     const Item* preview(uint32_t edge) const {
+        return preview(edge,[](const Item&) { return true; });
+    }
+    template<class Accept>
+    const Item* preview(uint32_t edge, Accept accept) const {
         const Item* best = nullptr;
         for (auto id : thumbs) {
             const auto& t = items.at(id);
+            if (!accept(t)) continue;
             if (!best || (best->edge() < edge ? t.edge() > best->edge() :
                               (t.edge() >= edge && t.edge() < best->edge()))) best = &t;
         }

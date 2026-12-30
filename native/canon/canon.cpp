@@ -12,6 +12,9 @@
 #include <wrl/client.h>
 #include "../api.h"
 #include "heif.hpp"
+#include "decode.hpp"
+#include "input.hpp"
+#include "render.hpp"
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "windowscodecs.lib")
@@ -247,8 +250,46 @@ void fitSdr(const Item& image, uint32_t edge, OwnedFrame& out) {
     out.height = height;
 }
 
+// A second pass reads only the chosen image items, never a re-encoded RGB preview.
+struct Conversion {
+    const Source& file;
+    const assist::Curve& curve;
+    bool full, optimized;
+    assist::Stop stop;
+    assist::Plan plan;
+    assist::Decoder decoder;
+
+    void read(const Item& item, OwnedFrame& frame, bool thumbnail=false) {
+        require(!stop() && !item.internal);
+        const assist::Format format(item,full);
+        std::vector<uint8_t> data(item.length);
+        size_t offset=0;
+        for (const auto& part:item.parts) {
+            file.collect(data.data()+offset,part);
+            offset+=part.length;
+        }
+        const auto samples=decoder.read(format.annexB(data),item.w,item.h,format.chroma,thumbnail);
+        require(!stop());
+        const unsigned count=item.w*item.h;
+        frame.width=item.w;
+        frame.height=item.h;
+        frame.pixels=static_cast<uint8_t*>(CoTaskMemAlloc(count*4));
+        require(frame.pixels!=nullptr);
+        auto rgb=reinterpret_cast<uint32_t*>(frame.pixels);
+        constexpr unsigned batch=2*1024*1024;
+        for (unsigned i=0;i<count;i+=batch) {
+            require(!stop());
+            const auto n=std::min(count-i,batch);
+            if (plan.device && !assist::gpu(curve,optimized,full,samples.data()+i,rgb+i,n)) plan={};
+            if (!plan.device)
+                require(assist::cpu(curve,optimized,full,samples.data()+i,rgb+i,n,plan.lanes,stop));
+            for (unsigned j=i;j<i+n;++j) rgb[j]=assist::bgra(rgb[j]);
+        }
+    }
+};
+
 void crop(const Source& file, const Document& doc, const FhvRequest& req, OwnedFrame& out,
-          FhvDecoder fn, uint32_t fitEdge = 0) {
+          FhvDecoder fn, uint32_t fitEdge = 0, Conversion* assistPass=nullptr) {
     const Grid grid(doc, fitEdge);
     const auto& image = grid.image;
     const auto whole = !req.width && !req.height;
@@ -271,7 +312,8 @@ void crop(const Source& file, const Document& doc, const FhvRequest& req, OwnedF
     // format. Remaining calls write to disjoint rectangles in that same format.
     const auto execute = [&](const Job& job) {
         OwnedFrame tile;
-        tile.decode(file, doc.tile(job.index), fn, grid.edge, out.pixels ? out.hdr : req.hdr, true);
+        if (assistPass) assistPass->read(doc.tile(job.index),tile);
+        else tile.decode(file, doc.tile(job.index), fn, grid.edge, out.pixels ? out.hdr : req.hdr, true);
         require(tile.width == grid.tileW && tile.height == grid.tileH);
         if (!out.pixels) {
             out.width = w;
@@ -287,8 +329,9 @@ void crop(const Source& file, const Document& doc, const FhvRequest& req, OwnedF
     require(!jobs.empty());
     Apartment com;
     execute(jobs[0]);
-    if (jobs.size() < 3) {
-        if (jobs.size() == 2) execute(jobs[1]);
+    if (jobs.size() < 3 || assistPass) {
+        // The color pass itself fans out over rows, or dispatches to the GPU.
+        for (size_t i=1;i<jobs.size();++i) execute(jobs[i]);
     } else {
         std::atomic<size_t> next{1};
         std::atomic<bool> failed{false};
@@ -382,6 +425,71 @@ void highResolutionSdr(const wchar_t* path, const Source& file, const Document& 
 }
 } // namespace
 } // namespace canon
+
+extern "C" __declspec(dllexport) void fhv_canon_release_v1() {
+    canon::assist::releaseGpu();
+}
+
+extern "C" __declspec(dllexport) int32_t fhv_canon_assist_v1(const wchar_t* path,
+        const FhvRequest* req, const FhvCanonOptions* options, FhvCancelled poll,
+        const void* context, FhvImage* out, FhvCanonResult* info) {
+    using namespace canon;
+    if (!path || !req || !options || !out || !info) return E_INVALIDARG;
+    *out={};
+    *info={};
+    try {
+        const assist::Stop stop{poll,context};
+        require(!stop() && !req->hdr && req->edge<=16384 && !req->tile);
+        Source file(path,96*1024);
+        const Document doc=file.parse();
+        require(doc.exif.length && doc.exif.length<=1024*1024);
+        std::vector<uint8_t> metadata(doc.exif.length);
+        file.collect(metadata.data(),doc.exif);
+        const auto identity=assist::Tiff(metadata).identify();
+        const auto& curve=assist::choose(identity.type,identity.peak,*options);
+        const bool full=assist::primaryRange(doc), optimized=options->optimized!=0;
+        const Item* preview=nullptr;
+        if (req->edge && req->edge<doc.main().edge() && !req->width && !req->height) {
+            preview=doc.preview(req->edge,[&](const Item& item) {
+                if (item.edge()<req->edge) return false;
+                try {
+                    const assist::Format own(item);
+                    return own.full==full;
+                } catch (const Unsupported&) { return false; }
+            });
+        }
+        const auto& unit=preview ? *preview : doc.tile(0);
+        require(!stop() && uint64_t(unit.w)*unit.h<=32'000'000);
+        Apartment com;
+        require(SUCCEEDED(com.status));
+        const auto plan=options->lanes ? assist::Plan{options->lanes,0} :
+            assist::tune(curve,optimized,full,unit.w*unit.h,stop);
+        require(!stop());
+        Conversion pass{file,curve,full,optimized,stop,plan,{}};
+        OwnedFrame frame;
+        if (preview) {
+            OwnedFrame raw;
+            pass.read(*preview,raw,true);
+            if (!preview->rotation) raw.release(&frame);
+            else {
+                frame.width=preview->width();
+                frame.height=preview->height();
+                frame.pixels=static_cast<uint8_t*>(CoTaskMemAlloc(size_t(frame.width)*frame.height*4));
+                require(frame.pixels!=nullptr);
+                Rect region{0,0,frame.width,frame.height};
+                composite<uint32_t>(*preview,raw,frame,{0,0,preview->w,preview->h},region,region);
+            }
+        } else crop(file,doc,*req,frame,nullptr,0,&pass);
+        require(!stop());
+        if (req->edge && std::max(frame.width,frame.height)>req->edge)
+            fitSdr(preview ? *preview : doc.main(),req->edge,frame);
+        require(!stop());
+        *info={curve.type,curve.peak,pass.plan.lanes,pass.plan.device};
+        frame.release(out);
+        return S_OK;
+    } catch (const Unsupported&) { return S_FALSE; }
+      catch (...) { return E_FAIL; }
+}
 
 extern "C" __declspec(dllexport) uint32_t fhv_version() { return FHV_ABI_VERSION; }
 

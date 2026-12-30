@@ -1,8 +1,14 @@
 # Canon.dll
 
-这是 FastHeifViewer 的可选 Windows x64 图像插件。编译桌面程序时一起生成，将 `Canon.dll` 放在程序旁的 `plugins` 目录。退出程序后移走 DLL 再启动，即可使用系统 WIC 后端。照片目录中的 DLL 不会作为插件加载。
+这是 FastHeifViewer 的可选 Windows x64 图像插件。编译桌面程序时一起生成，将 `Canon.dll` 放在程序旁的 `plugins` 目录。在「设置 → 图像插件」中单独开关 Canon，展开这一行可调整查看帮助。停用后由其他启用的插件或 Windows WIC 接手。照片目录中的 DLL 不会作为插件加载。
 
-## 处理范围
+## 佳能 HDR 查看帮助
+
+在通用 V2 入口之外，`fhv_canon_assist_v1` 读取原始 10 位采样，`fhv_canon_release_v1` 在卸载前释放图形资源。宿主先显示普通预览，停留后才发送独立转换请求。默认在 SDR 屏幕按机型自动选择已优化曲线。检查不通过、解码失败、取消或资源不足时保留普通帧。该通路需要本机注册并可用的 Microsoft HEVC 视频扩展。D3D11 为可选加速，CPU 结果作为参考。
+
+[实现细节](../../MD/佳能HDR查看帮助.md) 包括输入判定、曲线来源、线程限制、测速和缓存。`tables.cjs` 在构建时用 Node 生成 C++ 查表数据和内嵌着色器。`tests/vectors.mjs` 生成合成图和独立 JS 参考，`tests/assist.cpp` 逐值比较 CPU 及可用 GPU，检查取消和卸载，完整模式另测三种采样的 HEVC 解码、`EOS R5m2` 等 EXIF 简写与缩略图编码边缘的裁切。
+
+## 普通预览处理范围
 
 - 入口按 [原生接口 V2](../api.h) 导出 `fhv_version`、`fhv_probe` 和 `fhv_preview`。插件只读打开文件，返回主图的显示宽高、PQ 标记以及关联的 EXIF / XMP 区间。是否采用评级以及何时保存由宿主决定。传入局部图块时设置 `tile=1`，防止对各块独立估计亮度。
 - [heif.hpp](heif.hpp) 识别 Canon 设备标记、`heix` 和主图 `grid`。按 `pitm`、`iinf`、`iloc`、`iref`、`iprp`、`idat` 读取项目，不依赖固定 ID 或媒体偏移。校验长度、图像尺寸、外部引用、区域重叠及关联。仅返回单段且与主图关联的元数据。存在重复 XMP 或媒体数据后的附加内容时不提供可写 XMP 位置。

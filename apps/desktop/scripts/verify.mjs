@@ -269,10 +269,15 @@ try {
   await key('ArrowLeft', 'ArrowLeft', 37)
   await wait('document.querySelector(".loupe .filename")?.textContent==="IMG_06.HIF"')
   await click('.image-stage')
-  await wait('document.querySelector(".loupe[data-zoom=true] canvas")?.dataset.edge==="0"', 30000)
+  await wait('document.querySelector(".loupe[data-zoom=true] .detail canvas")?.dataset.edge==="0"', 30000)
   assert.ok(
     await e(
-      'Math.abs(document.querySelector(".loupe canvas").width-document.querySelector(".image-stage").clientWidth*devicePixelRatio)<3',
+      `(()=>{
+        const c=document.querySelector(".loupe .detail canvas"), r=c.getBoundingClientRect()
+        const viewport=document.querySelector(".image-stage").getBoundingClientRect()
+        return Math.abs(c.width-r.width*devicePixelRatio)<2 && Math.abs(c.height-r.height*devicePixelRatio)<2
+          && r.left<=viewport.left+1 && r.right>=viewport.right-1 && r.top<=viewport.top+1 && r.bottom>=viewport.bottom-1
+      })()`,
     ),
   )
   await click('.image-stage')
@@ -437,7 +442,11 @@ try {
   await refresh()
   await click('[data-action=failures]')
   await click('[role=dialog] .primary')
-  await delay(350)
+  // On a busy drive a retry can still be reading the replacement after 350 ms.
+  // Check the bytes and the failure once that operation is actually complete.
+  await wait(
+    'document.querySelector("main").dataset.pending==="0" && !!document.querySelector("[data-action=failures]")',
+  )
   assert.equal(await hash(replaced), original['IMG_04.HIF'])
   assert.equal(await e('!!document.querySelector("[data-action=failures]")'), true)
   report('Unresolved write cannot be retried against a replacement with the same name')

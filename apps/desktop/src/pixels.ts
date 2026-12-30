@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import type { Assist } from './canon'
 import type { Crop } from './model'
 import { queue } from './loading'
 
@@ -14,6 +15,7 @@ export interface Frame {
   height: number
   hdr: boolean
   backend: number
+  assist?: { type: number; peak: number; lanes: number; device: number }
   pixels: Uint8ClampedArray<ArrayBuffer>
 }
 type Job = {
@@ -32,6 +34,8 @@ let memory = 0
 let generation = 0
 export function clearFrames() {
   generation++
+  for (const cancel of pending.values()) cancel()
+  pending.clear()
   cache.clear()
   memory = 0
 }
@@ -61,7 +65,7 @@ function evict(needed: number) {
   }
 }
 function remember(key: string, f: Frame) {
-  if (f.pixels.byteLength > limit) return
+  if (f.pixels.byteLength > limit || cache.has(key)) return
   evict(f.pixels.byteLength)
   cache.set(key, f)
   memory += f.pixels.byteLength
@@ -83,7 +87,8 @@ async function run(job: Job) {
   try {
     result = await decode(job.spec)
     if (version === generation) {
-      remember(job.key, result)
+      // Viewport patches are short lived. Keep the reusable previews in the LRU.
+      if (!job.spec.crop) remember(job.key, result)
       if (job.listeners.size && result.backend < 0xfffffffe) loaded()
     }
   } catch (err) {
@@ -127,6 +132,100 @@ export function request(spec: Spec, priority: number, cb: (result: Frame | Error
       queue.cancel(job)
       if (jobs.get(key) === job) jobs.delete(key)
     } else if (!job.started) job.priority = Math.min(...job.listeners.values())
+  }
+}
+
+// A second pass is only subscribed by a visible, already painted Picture.
+// Scrolling invalidates queued and in-flight work even within the same row.
+const pending = new Map<() => void, () => void>()
+let nextTicket = 0
+export function pauseAssist() {
+  for (const postpone of pending.keys()) postpone()
+}
+
+export function requestCanon(
+  spec: Spec,
+  assist: Assist,
+  priority: number,
+  show: (frame: Frame) => void,
+  finished?: () => void,
+) {
+  const { backend, options } = assist
+  const key = 'canon/' + keyOf(spec) + '/' + JSON.stringify(assist)
+  const version = generation
+  let timer = 0
+  let ticket = 0
+  const job = {
+    priority: spec.crop ? 1 : priority === 0 ? 3 : 3.5,
+    large: !spec.edge || spec.edge > 1620,
+    assist: true,
+    async run() {
+      const mine = ++nextTicket
+      ticket = mine
+      try {
+        if (version !== generation) return
+        const existing = cache.get(key)
+        if (existing) return show(existing)
+        const req = { edge: spec.edge, hdr: 0, ...(spec.crop ?? { x: 0, y: 0, width: 0, height: 0 }) }
+        const b = await invoke<ArrayBuffer>('canon_preview', {
+          album: spec.album,
+          id: spec.id,
+          options,
+          req,
+          ticket: mine,
+        })
+        if (mine !== ticket || version !== generation || b.byteLength < 32) return
+        const [width, height, fp, source] = new Uint32Array(b, 0, 4)
+        if (!width || !height || fp || backend !== source || b.byteLength !== 32 + width * height * 4) return
+        const [type, peak, lanes, device] = new Uint32Array(b, b.byteLength - 16, 4)
+        const frame = {
+          backend,
+          width,
+          height,
+          hdr: false,
+          assist: { type, peak, lanes, device },
+          pixels: new Uint8ClampedArray(b, 16, b.byteLength - 32),
+        }
+        if (!spec.crop) remember(key, frame)
+        show(frame)
+      } catch {
+        // The original frame stays on screen for unsupported files or missing codecs.
+      } finally {
+        if (ticket === mine) {
+          ticket = 0
+          pending.delete(postpone)
+          finished?.()
+        }
+      }
+    },
+  }
+  function stop() {
+    window.clearTimeout(timer)
+    queue.cancel(job)
+    if (ticket) {
+      void invoke('cancel_canon', { ticket }).catch(() => {})
+      ticket = 0
+    }
+  }
+  function postpone() {
+    stop()
+    timer = window.setTimeout(() => queue.add(job), priority === 0 ? 180 : 250)
+  }
+  const existing = cache.get(key)
+  if (existing) {
+    cache.delete(key)
+    cache.set(key, existing)
+    show(existing)
+    finished?.()
+  } else {
+    pending.set(postpone, stop)
+    // The loupe already waited for the gesture to settle.
+    if (spec.crop) queue.add(job)
+    else postpone()
+  }
+  return () => {
+    pending.delete(postpone)
+    stop()
   }
 }
 

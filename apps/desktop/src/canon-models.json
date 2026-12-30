@@ -1,0 +1,27 @@
+{
+  "models": [
+    "EOS R5 Mark II",
+    "EOS R1",
+    "EOS R3",
+    "EOS R5",
+    "EOS R5 C",
+    "EOS R6",
+    "EOS R6 Mark II",
+    "EOS R6 Mark III",
+    "EOS R6 V",
+    "EOS R7",
+    "EOS R8",
+    "EOS R8 Mark II",
+    "EOS R10",
+    "EOS R50",
+    "EOS R50 V",
+    "EOS-1D X Mark III",
+    "EOS C50",
+    "PowerShot V1"
+  ],
+  "peaks": [
+    [613, 633, 688, 696, 721, 732, 769],
+    [613, 633, 688, 696, 721, 732, 769],
+    [613, 633, 688, 696, 721, 732]
+  ]
+}

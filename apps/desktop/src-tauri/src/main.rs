@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod assist;
 mod cache;
 mod catalog;
 mod files;
@@ -73,6 +74,7 @@ struct Startup {
     #[serde(rename = "skipAutoUpdate")]
     skip_auto_update: bool,
     plugins: Vec<String>,
+    canon: Option<u32>,
     errors: Vec<String>,
     path: Option<PathBuf>,
     acr: Option<PathBuf>,
@@ -87,6 +89,7 @@ async fn startup(store: Shared<'_>) -> Result<Startup, String> {
             .filter(|p| p.exists());
         Ok(Startup {
             skip_auto_update: cfg!(debug_assertions) || std::env::var_os("FHV_DATA_DIR").is_some(),
+            canon: store.engines.canon_id(),
             plugins: store
                 .engines
                 .loaded
@@ -102,10 +105,23 @@ async fn startup(store: Shared<'_>) -> Result<Startup, String> {
 }
 
 #[tauri::command]
-async fn open_album(path: PathBuf, plugins: bool, store: Shared<'_>) -> Result<Arc<Album>, String> {
+async fn open_album(
+    path: PathBuf,
+    plugins: bool,
+    plugin_exceptions: Option<Vec<String>>,
+    store: Shared<'_>,
+) -> Result<Arc<Album>, String> {
     let store = store.inner().clone();
     let generation = store.generation.fetch_add(1, Ordering::AcqRel) + 1;
-    worker(move || store.open(path, plugins, generation)).await
+    worker(move || {
+        store.open(
+            path,
+            plugins,
+            &plugin_exceptions.unwrap_or_default(),
+            generation,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -219,6 +235,7 @@ fn main() {
         cache::set_webview_cache(&mut window.additional_browser_args, &cache, &browser_args);
     }
     tauri::Builder::default()
+        .manage(assist::Current::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             app.manage(Arc::new(Store::new(cache)));
@@ -247,6 +264,8 @@ fn main() {
             exif,
             imaging::metadata_fields,
             preview,
+            assist::canon_preview,
+            assist::cancel_canon,
             save_metadata,
             external,
             display_info,

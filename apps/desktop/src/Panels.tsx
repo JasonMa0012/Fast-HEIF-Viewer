@@ -1,4 +1,7 @@
 import { t, setLanguage, useLanguage, errorText } from './i18n'
+import { canonSettings, defaultCanon, models, peaks, type CanonSettings } from './canon'
+import { pluginEnabled, type PluginSettings } from './plugins'
+import type { WheelMode } from './zoom'
 import { languages } from './locale'
 import { textScales, uiScales } from './textScale'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
@@ -9,7 +12,7 @@ import {
   Plus,
   ExternalLink,
   Puzzle,
-  Image,
+  ChevronRight,
   SlidersHorizontal,
   Sun,
   Moon,
@@ -57,7 +60,7 @@ export function Dialog({
   useEffect(() => {
     const el = ref.current!
     el.showModal()
-    const input = el.querySelector<HTMLInputElement>('input[type=text]')
+    const input = el.querySelector<HTMLElement>('input[type=text], [data-initial-focus]')
     input?.focus()
     return () => el.close()
   }, [])
@@ -126,7 +129,49 @@ export function Failures({ session, close }: { session: Session; close: () => vo
     </Dialog>
   )
 }
+export function WheelChoice({ mode, change }: { mode: WheelMode; change: (v: WheelMode) => void }) {
+  return (
+    <div className="segmented" role="group" aria-label={t('全屏滚轮操作')}>
+      {(['zoom', 'page'] as const).map((key) => (
+        <button
+          type="button"
+          key={key}
+          data-wheel={key}
+          aria-pressed={mode === key}
+          className={mode === key ? 'selected' : ''}
+          onClick={() => change(key)}
+        >
+          {key === 'zoom' ? t('缩放') : t('翻页')}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function WheelDialog({ close }: { close: (value?: WheelMode) => void }) {
+  const [selection, select] = useState<WheelMode>('zoom')
+  return (
+    <Dialog title={t('全屏滚轮操作')} close={() => close()}>
+      <div className="wheel-choice">
+        <WheelChoice mode={selection} change={select} />
+        <p className="muted">{t('可在「设置 → 通用」中更改。')}</p>
+        <button
+          className="button primary"
+          type="button"
+          data-initial-focus
+          data-action="confirm-wheel"
+          onClick={() => close(selection)}
+        >
+          {t('确定')}
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
 type SettingsProps = {
+  wheel: WheelMode
+  setWheel: (mode: WheelMode) => void
   initialTab?: number
   loading: Limits
   cachePath: string
@@ -138,9 +183,13 @@ type SettingsProps = {
   setTextScale: (v: number) => void
   uiScale: number
   setUIScale: (v: number) => void
-  enabled: boolean
-  setEnabled: (v: boolean) => void
+  pluginSettings: PluginSettings
+  pluginLocked: boolean
+  togglePlugin: (name: string) => void
   plugins: string[]
+  canonId?: number | null
+  canon: CanonSettings
+  setCanon: (value: CanonSettings) => void
   errors: string[]
   editors: Editor[]
   setEditors: (e: Editor[]) => void
@@ -243,6 +292,10 @@ export function Settings(p: SettingsProps) {
               ))}
             </select>
           </label>
+          <div className="settings-row">
+            <span>{t('全屏滚轮操作')}</span>
+            <WheelChoice mode={p.wheel} change={p.setWheel} />
+          </div>
           <label className="settings-row">
             {t('网格始终显示文件名')}
             <input type="checkbox" checked={p.showNames} onChange={(e) => p.setNames(e.target.checked)} />
@@ -299,26 +352,12 @@ export function Settings(p: SettingsProps) {
       {tab === 2 && (
         <>
           <IconHeader icon={<Puzzle />}>{t('图像插件')}</IconHeader>
-          <div className="settings-row">
-            <span>
-              <Image size={15} /> Windows WIC
-            </span>
-            <span className="good">
-              <Check size={14} /> {t('默认后端')}
-            </span>
-          </div>
-          <label className="settings-row">
-            {t('启用已安装的预览插件')}
-            <input type="checkbox" checked={p.enabled} onChange={(e) => p.setEnabled(e.target.checked)} />
-          </label>
-          {p.plugins.map((name) => (
-            <div className="settings-row" key={name}>
-              <span>
-                <Aperture size={15} /> {name}
-              </span>
-              <span className="muted">{p.enabled ? t('已启用') : t('已停用')}</span>
-            </div>
+          {p.plugins.map((name, i) => (
+            <PluginRow key={name} name={name} slot={i + 1} settings={p} />
           ))}
+          <div className="plugin-default">
+            <Check /> Windows WIC · {t('默认后端')}
+          </div>
           {!p.plugins.length && <p>{t('未发现附加插件，使用 Windows 原生解码。')}</p>}
           {p.errors.map((s) => (
             <p className="warning" key={s}>
@@ -333,6 +372,172 @@ export function Settings(p: SettingsProps) {
         </>
       )}
     </Dialog>
+  )
+}
+
+function PluginRow({ name, slot, settings }: { name: string; slot: number; settings: SettingsProps }) {
+  const [open, expand] = useState(false)
+  const enabled = pluginEnabled(settings.pluginSettings, name)
+  const canon = slot === settings.canonId
+  const id = 'plugin-details-' + slot
+  return (
+    <section className="plugin-row" data-plugin={name}>
+      <div className="plugin-header">
+        <button type="button" aria-expanded={open} aria-controls={id} onClick={() => expand(!open)}>
+          <ChevronRight />
+          {canon ? <Aperture /> : <Puzzle />}
+          <strong className="truncate">{name}</strong>
+          <span className="muted truncate">{canon ? t('佳能 HDR 查看帮助') : t('图像插件')}</span>
+        </button>
+        <input
+          className="plugin-switch"
+          type="checkbox"
+          role="switch"
+          aria-label={name}
+          title={t(enabled ? '已启用' : '已停用')}
+          checked={enabled}
+          disabled={settings.pluginLocked}
+          onChange={() => settings.togglePlugin(name)}
+        />
+      </div>
+      <div id={id} hidden={!open}>
+        {open &&
+          (canon ? (
+            <CanonPanel value={settings.canon} change={settings.setCanon} enabled={enabled} />
+          ) : (
+            <div className="plugin-info">{name}.dll · ABI V2</div>
+          ))}
+      </div>
+    </section>
+  )
+}
+
+function CanonPanel({
+  value,
+  change,
+  enabled,
+}: {
+  value: CanonSettings
+  change: (v: CanonSettings) => void
+  enabled: boolean
+}) {
+  const update = (fields: Partial<CanonSettings>) => change(canonSettings({ ...value, ...fields }))
+  return (
+    <fieldset className="canon-settings" disabled={!enabled} aria-label={t('佳能 HDR 查看帮助')}>
+      <label className="settings-row">
+        {t('应用范围')}
+        <select
+          data-setting="canon-screens"
+          value={value.screens}
+          onChange={(e) => update({ screens: e.target.value as CanonSettings['screens'] })}
+        >
+          <option value="sdr">{t('仅 SDR 屏幕')}</option>
+          <option value="all">{t('所有屏幕')}</option>
+          <option value="off">{t('关闭')}</option>
+        </select>
+      </label>
+      {value.screens !== 'off' && (
+        <>
+          <label className="settings-row">
+            {t('曲线选择')}
+            <select
+              data-setting="canon-mode"
+              value={value.mode}
+              onChange={(e) => update({ mode: e.target.value as CanonSettings['mode'] })}
+            >
+              <option value="file">{t('自动识别拍摄机型')}</option>
+              <option value="camera">{t('指定机型')}</option>
+              <option value="manual">{t('手动指定曲线')}</option>
+            </select>
+          </label>
+          {value.mode === 'camera' && (
+            <label className="settings-row">
+              {t('佳能机型')}
+              <select
+                data-setting="canon-camera"
+                value={value.camera}
+                onChange={(e) => update({ camera: e.target.value })}
+              >
+                {models.map((model) => (
+                  <option key={model}>{model}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          {value.mode === 'manual' && (
+            <>
+              <label className="settings-row">
+                {t('曲线类型')}
+                <select
+                  data-setting="canon-type"
+                  value={value.type}
+                  onChange={(e) => update({ type: Number(e.target.value) })}
+                >
+                  {[1, 2, 3].map((type) => (
+                    <option key={type} value={type}>
+                      Type {type}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="settings-row">
+                {t('峰值码值')}
+                <select
+                  data-setting="canon-peak"
+                  value={value.peak}
+                  onChange={(e) => update({ peak: Number(e.target.value) })}
+                >
+                  {peaks[value.type - 1].map((peak) => (
+                    <option key={peak}>{peak}</option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+          <label className="settings-row">
+            {t('颜色转换')}
+            <select
+              data-setting="canon-optimized"
+              value={Number(value.optimized)}
+              onChange={(e) => update({ optimized: e.target.value === '1' })}
+            >
+              <option value={1}>{t('已优化')}</option>
+              <option value={0}>{t('准确')}</option>
+            </select>
+          </label>
+          <label className="settings-row">
+            {t('转换并行度')}
+            <select
+              data-setting="canon-lanes"
+              value={value.lanes}
+              onChange={(e) => update({ lanes: Number(e.target.value) })}
+            >
+              <option value={0}>{t('自动')} (CPU / GPU)</option>
+              {Array.from({ length: 16 }, (_, i) => (
+                <option key={i} value={i + 1}>
+                  CPU × {i + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          {value.mode !== 'manual' && <p className="muted">{t('逐张读取峰值码值，缺失时使用 721。')}</p>}
+        </>
+      )}
+      <div className="canon-footer">
+        <span className="muted">
+          {t('仅对支持的佳能 HDR 照片生效。停留后替换为 SDR 预览，直方图保留源图数据。')}
+        </span>
+        <button
+          type="button"
+          className="button"
+          data-action="canon-reset"
+          onClick={() => change(defaultCanon)}
+        >
+          <RotateCcw size={14} />
+          {t('恢复默认')}
+        </button>
+      </div>
+    </fieldset>
   )
 }
 

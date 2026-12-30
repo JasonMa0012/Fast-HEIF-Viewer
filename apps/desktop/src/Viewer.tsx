@@ -1,4 +1,4 @@
-import { t, errorText } from './i18n'
+import { t, errorText, caption } from './i18n'
 import {
   useEffect,
   useImperativeHandle,
@@ -10,31 +10,24 @@ import {
   type MouseEvent,
   type Ref,
 } from 'react'
-import {
-  Star,
-  Image as ImageIcon,
-  X,
-  ChevronLeft,
-  ChevronRight,
-  Scan,
-  ScanSearch,
-  SlidersHorizontal,
-} from 'lucide-react'
+import { Star, Image as ImageIcon, X, Check, Scan, ScanSearch, SlidersHorizontal } from 'lucide-react'
 import {
   layout,
   labels,
-  sourcePoint,
+  colorNames,
   sizeOf,
   visibleRows,
   qualityEdge,
-  cropAt,
   type Album,
   type Quality,
   type Photo,
   type Row,
 } from './model'
-import { Picture, type Display } from './Picture'
-import { request } from './pixels'
+import { Picture, AssistStatus, type Applied, type Display } from './Picture'
+import { pauseAssist, request } from './pixels'
+import { WheelDialog } from './Panels'
+import { useZoom } from './useZoom'
+import type { WheelMode } from './zoom'
 import { neighbors, queue, type Limits } from './loading'
 import type { Session } from './session'
 
@@ -74,6 +67,43 @@ export function Stars({
     </div>
   )
 }
+export function ColorLabels({
+  value,
+  label,
+  disabled,
+}: {
+  value?: string
+  label: (name: string) => void
+  disabled: boolean
+}) {
+  return (
+    <div className="colors">
+      {Object.entries(labels).map(([name, c]) => (
+        <button
+          key={name}
+          disabled={disabled}
+          data-label={name}
+          aria-pressed={value === name}
+          aria-label={caption(colorNames[name])}
+          title={caption(colorNames[name])}
+          onClick={() => label(name)}
+        >
+          <i style={{ background: c }}>{value === name && <Check />}</i>
+        </button>
+      ))}
+      <button
+        aria-label={t('清除色标')}
+        title={t('清除色标')}
+        data-label=""
+        onClick={() => label('')}
+        disabled={disabled}
+      >
+        <X />
+      </button>
+    </div>
+  )
+}
+
 function useSize() {
   const ref = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -83,7 +113,11 @@ function useSize() {
     get()
     const observer = new ResizeObserver(get)
     observer.observe(node)
-    return () => observer.disconnect()
+    window.addEventListener('resize', get)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', get)
+    }
   }, [])
   return { ref, ...size }
 }
@@ -166,6 +200,7 @@ export function Grid({
     .flatMap((r) => r.tiles.map((t) => t.id))
   const visible = inView.join(',')
   function trackScroll(y: number) {
+    if (!hidden) pauseAssist()
     if (hidden || !loading.auto || !tuning.grid || !h) return
     const sample = motion.current
     const now = performance.now()
@@ -348,6 +383,12 @@ export function Grid({
 }
 
 type LoupeProps = Base & {
+  recognized: boolean
+  wheel: WheelMode | null
+  setWheel: (value: WheelMode) => void
+  label: (name: string) => void
+  editable: boolean
+  active?: Applied
   pending: number
   failed: number
   errors: () => void
@@ -358,6 +399,12 @@ type LoupeProps = Base & {
   showMenu: (e: MouseEvent) => void
 }
 export function Loupe({
+  active,
+  recognized,
+  wheel,
+  setWheel,
+  label,
+  editable,
   pending,
   failed,
   errors,
@@ -374,28 +421,26 @@ export function Loupe({
   showMenu,
 }: LoupeProps) {
   const { ref, w, h } = useSize()
-  const [zoom, setZoom] = useState(false)
-  const [center, move] = useState({ fx: 0.5, fy: 0.5 })
   const size = sizeOf(photo)
-  const width = size.width || 3,
-    height = size.height || 2
   const turn = photo.transform ?? 0
-  const scale = Math.min(w / width, h / height)
   const dpr = window.devicePixelRatio
-  const region =
-    zoom && photo.width ? cropAt(width, height, w * dpr, h * dpr, center.fx, center.fy) : undefined
-  const point = sourcePoint(turn, center.fx, center.fy)
-  const crop = region
-    ? cropAt(
-        photo.width!,
-        photo.height!,
-        turn % 2 ? region.height : region.width,
-        turn % 2 ? region.width : region.height,
-        point.x,
-        point.y,
-      )
-    : undefined
-  const edge = crop ? 0 : qualityEdge(quality, Math.max(width, height) * scale * dpr, true)
+  const width = size.width ?? 0,
+    height = size.height ?? 0
+  const zoom = useZoom([album.id, focus, turn].join('/'), width, height, w, h, dpr, turn, wheel, change)
+  const source = useMemo(
+    () =>
+      photo.width && photo.height
+        ? {
+            width: photo.width,
+            height: photo.height,
+            zoomed: zoom.scale !== null,
+            crop: zoom.crop,
+          }
+        : undefined,
+    [photo.width, photo.height, zoom.scale, zoom.crop],
+  )
+  const fitted = width && height ? Math.min(w / width, h / height) * Math.max(width, height) : Math.max(w, h)
+  const edge = qualityEdge(quality, fitted * dpr, true)
   const idx = order.indexOf(focus)
   const lastIndex = useRef(idx)
   const direction = useRef(1)
@@ -411,122 +456,72 @@ export function Loupe({
     .map((id) => id + ':' + nextEdge)
     .join(',')
   useEffect(() => prefetch(album.id, display.hdr, plan), [album.id, display.hdr, plan])
-  const drag = useRef<{ x: number; y: number; fx: number; fy: number; moved: boolean } | null>(null)
   return (
-    <div className="loupe" data-zoom={!!crop}>
-      <div
-        ref={ref}
-        className="lightbox"
-        onContextMenu={showMenu}
-        onDoubleClick={(e) => {
-          if (!(e.target as Element).closest('button')) exit()
-        }}
-        onWheel={(e) => {
-          if (Math.abs(e.deltaY) >= 20) change(Math.sign(e.deltaY))
-        }}
-      >
-        {w > 0 && h > 0 && (
-          <div
-            className="image-stage"
-            style={{
-              width: region ? region.width / dpr : width * scale,
-              height: region ? region.height / dpr : height * scale,
-              cursor: crop ? 'grab' : 'zoom-in',
-            }}
-            onPointerDown={(e) => {
-              if (e.button !== 0) return
-              e.currentTarget.setPointerCapture(e.pointerId)
-              drag.current = {
-                x: e.clientX,
-                y: e.clientY,
-                fx: region ? (region.x + region.width / 2) / width : center.fx,
-                fy: region ? (region.y + region.height / 2) / height : center.fy,
-                moved: false,
-              }
-            }}
-            onPointerMove={(e) => {
-              const p = drag.current
-              if (!p || !crop) return
-              if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 3) p.moved = true
-              if (p.moved)
-                move({
-                  fx: p.fx - ((e.clientX - p.x) * dpr) / width,
-                  fy: p.fy - ((e.clientY - p.y) * dpr) / height,
-                })
-            }}
-            onPointerUp={(e) => {
-              const p = drag.current
-              drag.current = null
-              if (!p || p.moved) return
-              if (!crop) {
-                const b = e.currentTarget.getBoundingClientRect()
-                move({ fx: (e.clientX - b.left) / b.width, fy: (e.clientY - b.top) / b.height })
-              }
-              setZoom(!zoom)
-            }}
-            onPointerCancel={() => {
-              drag.current = null
-            }}
-          >
-            <Picture
-              key={focus}
-              album={album.id}
-              id={focus}
-              edge={edge}
-              crop={crop}
-              transform={turn}
-              display={display}
-              priority={0}
-            />
+    <div className="loupe" data-zoom={zoom.scale !== null}>
+      <div ref={ref} className="lightbox" onContextMenu={showMenu} onDoubleClick={exit}>
+        <div ref={zoom.stage} className="image-stage">
+          <div ref={zoom.plane} className="zoom-plane">
+            {w > 0 && h > 0 && (
+              <Picture
+                key={focus}
+                album={album.id}
+                id={focus}
+                edge={edge}
+                source={source}
+                transform={turn}
+                display={display}
+                priority={0}
+              />
+            )}
           </div>
-        )}
-        <button
-          className="float back"
-          aria-label={t('上一张')}
-          onClick={() => change(-1)}
-          disabled={idx <= 0}
-        >
-          <ChevronLeft />
-        </button>
-        <button
-          className="float next"
-          aria-label={t('下一张')}
-          onClick={() => change(1)}
-          disabled={idx === order.length - 1}
-        >
-          <ChevronRight />
-        </button>
+        </div>
       </div>
       <div className="loupe-controls">
-        <span className="filename">{photo.name}</span>
-        <span>
-          {idx + 1} / {order.length}
-        </span>
-        <span className="spacer" />
-        <Stars value={photo.rating} rate={rate} disabled={!photo.image} />
-        <span className="spacer" />
-        {!!pending && <span>{t('写入中 {n}', { n: pending })}</span>}
-        {!!failed && (
-          <button className="warning" onClick={errors}>
-            {t('{n} 项待确认', { n: failed })}
+        <div className="loupe-file">
+          <span className="filename" title={photo.name}>
+            {photo.name}
+          </span>
+          <span>
+            {idx + 1} / {order.length}
+          </span>
+        </div>
+        <div className="loupe-marks">
+          <Stars value={photo.rating} rate={rate} disabled={!editable} />
+          <i className="divider" />
+          <ColorLabels value={photo.label} label={label} disabled={!editable} />
+        </div>
+        <div className="loupe-status">
+          {!!pending && <span>{t('写入中 {n}', { n: pending })}</span>}
+          {!!failed && (
+            <button className="warning" onClick={errors}>
+              {t('{n} 项待确认', { n: failed })}
+            </button>
+          )}
+          <AssistStatus active={active} recognized={recognized} />
+          <span>{display.hdr ? 'HDR' : 'SDR'}</span>
+          <button
+            className="button zoom-state"
+            data-action="zoom"
+            disabled={!source}
+            title={zoom.scale === null ? '100%' : t('适合')}
+            onClick={zoom.toggle}
+          >
+            {zoom.scale === null ? <Scan /> : <ScanSearch />}
+            {zoom.scale === null ? t('适合') : Math.round(zoom.scale * 100) + '%'}
           </button>
-        )}
-        <span>{display.hdr ? 'HDR' : 'SDR'}</span>
-        <button
-          className="button"
-          disabled={!photo.width}
-          onClick={() => {
-            move({ fx: 0.5, fy: 0.5 })
-            setZoom(!zoom)
-          }}
-        >
-          {zoom ? <Scan /> : <ScanSearch />}
-          {zoom ? t('适屏') : '100%'}
-        </button>
-        <button className="icon" aria-label={t('返回网格')} onClick={exit}>
-          <X />
-        </button>
+          <button className="icon" aria-label={t('返回网格')} onClick={exit}>
+            <X />
+          </button>
+        </div>
       </div>
+      {zoom.prompt && (
+        <WheelDialog
+          close={(value) => {
+            if (value) setWheel(value)
+            zoom.choose(value)
+          }}
+        />
+      )}
     </div>
   )
 }

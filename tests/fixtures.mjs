@@ -15,58 +15,71 @@ const box = (type, ...parts) => {
 }
 const full = (type, ...parts) => box(type, u32(0), ...parts)
 
-function picture(name) {
-  const [vps, sps, pps, ...slices] = patterns[name].map((x) => inflateSync(Buffer.from(x, 'base64')))
+function picture(name, encoded = patterns[name], chroma = 1) {
+  const [vps, sps, pps, ...slices] = encoded.map((x) => inflateSync(Buffer.from(x, 'base64')))
   const profile = Buffer.from(sps.toString('latin1').replaceAll('\0\0\x03', '\0\0'), 'latin1').subarray(3, 15)
   const codec = box(
     'hvcC',
     b(1),
     profile,
-    b(0xf0, 0, 0xfc, 0xfd, 0xfa, 0xfa, 0, 0, 15, 3),
+    b(0xf0, 0, 0xfc, 0xfc | chroma, 0xfa, 0xfa, 0, 0, 15, 3),
     ...[vps, sps, pps].map((nal) => join(b(128 | (nal[0] >> 1)), u16(1), u16(nal.length), nal)),
   )
-  return { codec, data: join(...slices.map((nal) => join(u32(nal.length), nal))) }
+  return {
+    codec,
+    data: join(...slices.map((nal) => join(u32(nal.length), nal))),
+  }
 }
 const frames = Object.fromEntries(Object.keys(patterns).map((k) => [k, picture(k)]))
 
-function exif(serial) {
-  // TIFF big endian, IFD0 and Exif sub-IFD. No maker notes, IDs or GPS.
+function exif(serial, camera) {
+  // Default fixtures intentionally have no Canon identity. The optional
+  // synthetic MakerNote has only a peak, no camera serial number or GPS.
+  const { make = 'Canon', model, peak, tail = 0, little = false } = camera ?? {}
+  const num = (n, size) => {
+    const raw = size === 2 ? u16(n) : u32(n)
+    return little ? raw.reverse() : raw
+  }
+  const short = (n) => num(n, 2)
+  const long = (n) => num(n, 4)
+  const note = join(short(1), short(0x404b), short(3), long(2), short(peak), short(tail), long(0))
   const ascii = (tag, s) => [tag, 2, s.length + 1, join(s, b(0))]
-  const ratio = (tag, a, d) => [tag, 5, 1, join(u32(a), u32(d))]
+  const ratio = (tag, a, d) => [tag, 5, 1, join(long(a), long(d))]
   const date = '2024:01:02 11:00:' + String(serial).padStart(2, '0')
   const sub = [
     ratio(33434, 1, 250),
     ratio(33437, 28, 10),
-    [34855, 3, 1, u16(100)],
+    [34855, 3, 1, short(100)],
     ascii(36867, date),
     ratio(37386, 50, 1),
+    ...(peak === undefined ? [] : [[37500, 7, note.length, note]]),
     ascii(42036, 'Test lens 50mm'),
   ]
   const root = [
-    ascii(271, 'Synthetic'),
-    ascii(272, 'Canon layout test'),
-    [274, 3, 1, u16(1)],
+    ascii(271, camera ? make : 'Synthetic'),
+    ascii(272, model ?? 'Canon layout test'),
+    [274, 3, 1, short(1)],
     ascii(306, date),
-    [34665, 4, 1, u32(8 + 6 + 5 * 12)],
+    [34665, 4, 1, long(8 + 6 + 5 * 12)],
   ]
   let offset = 8 + 12 + (root.length + sub.length) * 12
   const extra = []
   const table = (fields) =>
     join(
-      u16(fields.length),
+      short(fields.length),
       ...fields.map(([tag, type, n, data]) => {
         let field = data
         if (data.length > 4) {
-          field = u32(offset)
+          field = long(offset)
           const block = join(data, Buffer.alloc(data.length % 2))
           extra.push(block)
           offset += block.length
         }
-        return join(u16(tag), u16(type), u32(n), field, Buffer.alloc(4 - field.length))
+        return join(short(tag), short(type), long(n), field, Buffer.alloc(4 - field.length))
       }),
-      u32(0),
+      long(0),
     )
-  return join(u32(6), 'Exif\0\0MM', u16(42), u32(8), table(root), table(sub), ...extra)
+  return join(u32(6), 'Exif\0\0', little ? 'II' : 'MM', short(42), long(8), table(root), table(sub), ...extra)
 }
 
 function xmp(stars, label = '', side = false) {
@@ -91,21 +104,23 @@ function xmp(stars, label = '', side = false) {
 
 // 4 × 6 Main10 HEVC tiles, a clipped bottom row, two separately coded
 // thumbnails, primary-image EXIF and an independently replaceable XMP packet.
-export function hif(serial = 1, portrait = false) {
+export function hif(serial = 1, portrait = false, camera, packed) {
+  const small = packed ? picture('small', packed.units, packed.chroma) : frames.small
+  const large = packed?.large ? picture('large', packed.large, packed.chroma) : frames.large
   const grid = join(b(0, 0, 5, 3), u16(8192), u16(5464))
   const ispe = (w, h) => full('ispe', u32(w), u32(h))
   const props = [
     full('pixi', b(3, 10, 10, 10)),
-    box('colr', 'nclx', u16(9), u16(16), u16(9), b(0)),
+    box('colr', 'nclx', u16(9), u16(16), u16(9), b(packed ? 128 : 0)),
     box('irot', b(portrait ? 1 : 0)),
     ispe(8192, 5464),
     ispe(2048, 960),
     frames.dark.codec,
     frames.bright.codec,
-    ispe(320, 214),
-    frames.small.codec,
+    ispe(320, packed && !packed.large ? 256 : 214),
+    small.codec,
     ispe(1620, 1080),
-    frames.large.codec,
+    large.codec,
   ]
   const items = Array.from({ length: 24 }, (_, n) => {
     const bright = n % 4 >= 2
@@ -113,9 +128,9 @@ export function hif(serial = 1, portrait = false) {
   })
   items.push(
     ['grid', grid, [4, 1, 2, 131]],
-    ['hvc1', frames.small.data, [8, 1, 2, 137, 131]],
-    ['hvc1', frames.large.data, [10, 1, 2, 139, 131]],
-    ['Exif', exif(serial), []],
+    ['hvc1', small.data, [8, 1, 2, 137, 131]],
+    ['hvc1', large.data, [10, 1, 2, 139, 131]],
+    ['Exif', exif(serial, camera), []],
     ['mime', xmp(0), []],
   )
   const ftyp = box('ftyp', 'heix', u32(0), 'mif1heix')
@@ -218,7 +233,9 @@ export const names = Array.from({ length: 20 }, (_, i) => 'IMG_' + String(i + 1)
 export async function writeAlbum(folder) {
   await mkdir(folder)
   for (const [i, name] of names.entries()) {
-    await writeFile(path.join(folder, name), hif(i + 1, i >= 12), { flag: 'wx' })
+    await writeFile(path.join(folder, name), hif(i + 1, i >= 12), {
+      flag: 'wx',
+    })
     const rated = [0, 3, 4, 8, 10, 12, 14, 16].includes(i)
     if (rated || i === 7 || i === 9)
       await writeFile(

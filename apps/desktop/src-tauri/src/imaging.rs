@@ -100,10 +100,35 @@ pub fn display(hwnd: *mut c_void) -> (bool, u32) {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct CanonOptions {
+    pub camera: u32,
+    pub r#type: u32,
+    pub peak: u32,
+    pub optimized: u32,
+    pub lanes: u32,
+}
+
+type Cancel = unsafe extern "C" fn(*const c_void) -> u32;
+type CanonRelease = unsafe extern "C" fn();
+type CanonPreview = unsafe extern "C" fn(
+    *const u16,
+    *const Request,
+    *const CanonOptions,
+    Cancel,
+    *const c_void,
+    *mut Image,
+    *mut [u32; 4],
+) -> i32;
+
 pub struct Plugin {
     pub name: String,
     probe: Probe,
     preview: Preview,
+    canon: Option<CanonPreview>,
+    release: Option<CanonRelease>,
+    pub fingerprint: Option<String>,
     _lib: Owned<HMODULE>,
 }
 
@@ -111,6 +136,15 @@ pub struct Plugin {
 // support concurrent calls. The owning Plugin outlives every such call.
 unsafe impl Send for Plugin {}
 unsafe impl Sync for Plugin {}
+
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        // Release driver resources before Owned<HMODULE> enters FreeLibrary.
+        if let Some(release) = self.release {
+            unsafe { release() }
+        }
+    }
+}
 
 impl Plugin {
     unsafe fn load(path: &Path) -> Result<Self, String> {
@@ -143,6 +177,18 @@ impl Plugin {
         }
         let probe = export!("fhv_probe", Probe);
         let preview = export!("fhv_preview", Preview);
+        let canon = GetProcAddress(*lib, s!("fhv_canon_assist_v1"))
+            .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, CanonPreview>(f));
+        let release = GetProcAddress(*lib, s!("fhv_canon_release_v1"))
+            .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, CanonRelease>(f));
+        // The optional extension is enabled only as a complete pair.
+        let canon = release.and(canon);
+        let fingerprint = canon.and_then(|_| {
+            use sha2::{Digest, Sha256};
+            fs::read(path)
+                .ok()
+                .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
+        });
         Ok(Self {
             name: path
                 .file_stem()
@@ -151,6 +197,9 @@ impl Plugin {
                 .into_owned(),
             probe,
             preview,
+            canon,
+            release: canon.and(release),
+            fingerprint,
             _lib: lib,
         })
     }
@@ -169,6 +218,7 @@ fn load_built_plugin_by_absolute_path_only() {
     // build.rs produced this specific module from the in-tree V2 implementation.
     let plugin = unsafe { Plugin::load(&path) }.unwrap();
     assert_eq!(plugin.name, "Canon");
+    assert!(plugin.canon.is_some() && plugin.release.is_some() && plugin.fingerprint.is_some());
 }
 
 pub struct Backends {
@@ -201,22 +251,70 @@ impl Backends {
         result
     }
 
-    pub fn probe(&self, path: &Path, enabled: bool) -> Result<Attributes, String> {
+    pub fn canon_id(&self) -> Option<u32> {
+        self.loaded
+            .iter()
+            .position(|p| p.canon.is_some())
+            .map(|n| n as u32 + 1)
+    }
+
+    pub fn assist(
+        &self,
+        path: &Path,
+        req: &Request,
+        options: &CanonOptions,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Option<Vec<u8>> {
+        unsafe extern "C" fn cancelled(context: *const c_void) -> u32 {
+            // The DLL joins all its workers before returning. The Arc held by the
+            // calling task keeps this flag alive throughout the synchronous call.
+            let flag = &*context.cast::<std::sync::atomic::AtomicBool>();
+            flag.load(std::sync::atomic::Ordering::Relaxed) as u32
+        }
+        let index = self.canon_id()?;
+        let process = self.loaded[index as usize - 1].canon?;
+        let mut image = Image::empty();
+        let mut diagnostic = [0u32; 4];
+        let status = unsafe {
+            process(
+                wide(path).as_ptr(),
+                req,
+                options,
+                cancelled,
+                std::ptr::from_ref(cancel).cast(),
+                &mut image,
+                &mut diagnostic,
+            )
+        };
+        if status != 0 || image.hdr != 0 {
+            return None;
+        }
+        let mut bytes = image.bytes(index).ok()?;
+        // Leave the standard header and RGBA pixels untouched. Only this IPC
+        // command has an additional type / peak / lanes / device trailer.
+        for word in diagnostic {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        Some(bytes)
+    }
+
+    pub fn probe(&self, path: &Path, enabled: &[bool]) -> Result<Attributes, String> {
         let wide = wide(path);
         let mut out = Info::empty();
-        if enabled {
-            for plugin in &self.loaded {
-                if unsafe { (plugin.probe)(wide.as_ptr(), &mut out) } == 0 && out.valid() {
-                    let mut attrs = out.attrs(&plugin.name);
-                    // V2 plugins may supply geometry and XMP offsets only. Read
-                    // EXIF once on the index worker and cache it with the scan.
-                    if attrs.details == Details::default() {
-                        attrs.details = details(path).unwrap_or_default();
-                    }
-                    return Ok(attrs);
-                }
-                out = Info::empty();
+        for (plugin, active) in self.loaded.iter().zip(enabled) {
+            if !active {
+                continue;
             }
+            if unsafe { (plugin.probe)(wide.as_ptr(), &mut out) } == 0 && out.valid() {
+                let mut attrs = out.attrs(&plugin.name);
+                // V2 plugins may supply geometry and XMP offsets only. Read
+                // EXIF once on the index worker and cache it with the scan.
+                if attrs.details == Details::default() {
+                    attrs.details = details(path).unwrap_or_default();
+                }
+                return Ok(attrs);
+            }
+            out = Info::empty();
         }
         let hr = unsafe { fhv_info(wide.as_ptr(), &mut out) };
         if hr != 0 || !out.valid() {
@@ -229,7 +327,7 @@ impl Backends {
         &self,
         path: &Path,
         req: &Request,
-        enabled: bool,
+        enabled: &[bool],
         image_type: bool,
     ) -> Result<Vec<u8>, String> {
         if req.edge > 16384
@@ -247,14 +345,15 @@ impl Backends {
             return shell_preview(&wide, req);
         }
         let mut image = Image::empty();
-        if enabled {
-            for (i, plugin) in self.loaded.iter().enumerate() {
-                let hr = unsafe { (plugin.preview)(wide.as_ptr(), req, &mut image, fhv_decode) };
-                if hr == 0 && !image.pixels.is_null() {
-                    return image.bytes(i as u32 + 1);
-                }
-                image = Image::empty();
+        for (i, (plugin, active)) in self.loaded.iter().zip(enabled).enumerate() {
+            if !active {
+                continue;
             }
+            let hr = unsafe { (plugin.preview)(wide.as_ptr(), req, &mut image, fhv_decode) };
+            if hr == 0 && !image.pixels.is_null() {
+                return image.bytes(i as u32 + 1);
+            }
+            image = Image::empty();
         }
         let hr = unsafe { fhv_decode(wide.as_ptr(), std::ptr::null(), 0, req, &mut image) };
         if hr == 0 {
@@ -302,7 +401,8 @@ impl Image {
             return Err("图像响应无效或过大".into());
         }
         let size = count as usize * if self.hdr == 1 { 8 } else { 4 };
-        let mut bytes = Vec::with_capacity(16 + size);
+        // Leave space for the optional 16-byte Canon diagnostic trailer, even on full-size frames.
+        let mut bytes = Vec::with_capacity(32 + size);
         for n in [self.width, self.height, self.hdr, backend] {
             bytes.extend_from_slice(&n.to_le_bytes())
         }
