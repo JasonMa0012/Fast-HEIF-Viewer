@@ -48,8 +48,14 @@ function Assert-Payload {
     if ($entry.DisplayVersion -cne $version -or $entry.InstallLocation -ine ('"' + $app + '"') -or
         $entry.UninstallString -ine ('"' + $uninstaller + '"')) { throw '卸载信息不符' }
     if (!(Test-Path -LiteralPath $menu) -or (Test-Path -LiteralPath $shortcut)) { throw '快捷方式不符' }
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-    if ($link.TargetPath -ine "$app\FastHeifViewer.exe") { throw '快捷方式目标不符' }
+    # 通过资源管理器读取 Unicode 路径，按实际文件校验，兼容 8.3 短路径。
+    $shell = New-Object -ComObject Shell.Application
+    $item = $shell.NameSpace((Split-Path $menu)).ParseName((Split-Path $menu -Leaf))
+    $target = $item.GetLink.Path
+    $expected = Join-Path $app 'FastHeifViewer.exe'
+    if (!$target -or !(Test-Path -LiteralPath $target -PathType Leaf)) { throw "快捷方式目标不存在 [$target]" }
+    node -e "const real = require('node:fs').realpathSync.native; require('node:assert/strict').equal(real(process.argv[1]), real(process.argv[2]))" $target $expected
+    if ($LASTEXITCODE) { throw "快捷方式指向 [$target]，预期 [$expected]" }
     foreach ($name in $files) {
         if ((Get-FileHash -LiteralPath "$app/$name").Hash -cne (Get-FileHash -LiteralPath "$root/out/FastHeifViewer/$name").Hash) {
             throw "安装与便携文件不符 $name"
