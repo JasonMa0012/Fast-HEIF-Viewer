@@ -8,7 +8,7 @@ use std::{
     sync::Mutex,
 };
 use windows::{
-    core::w,
+    core::{w, HSTRING},
     Win32::{
         Foundation::{APPMODEL_ERROR_NO_PACKAGE, WIN32_ERROR},
         Storage::Packaging::Appx::GetCurrentPackageFullName,
@@ -125,23 +125,26 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
     .await
 }
 
-#[tauri::command]
-pub fn open_releases() -> Result<(), String> {
-    direct_updates()?;
-    let result = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            w!("https://github.com/JasonMa0012/Fast-HEIF-Viewer/releases"),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
+// Only the built-in project homepage and a native-selected suffix reach the shell.
+fn open_project_page(app: &tauri::AppHandle, suffix: &str) -> Result<(), String> {
+    let homepage = app.config().bundle.homepage.as_deref().ok_or("network")?;
+    let url = HSTRING::from(format!("{homepage}{suffix}"));
+    let result = unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
     if result.0 as isize <= 32 {
         return Err("network".into());
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn open_project(app: tauri::AppHandle) -> Result<(), String> {
+    open_project_page(&app, "")
+}
+
+#[tauri::command]
+pub fn open_releases(app: tauri::AppHandle) -> Result<(), String> {
+    direct_updates()?;
+    open_project_page(&app, "/releases")
 }
 
 #[cfg(test)]

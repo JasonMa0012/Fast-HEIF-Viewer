@@ -53,7 +53,7 @@ import { gpsText, type Coordinates } from './metadataFields'
 import { pluginSettings, pluginEnabled, togglePlugin, type PluginSettings } from './plugins'
 import { textScalePreference, textScaleShortcut, uiScalePreference } from './textScale'
 import { canonOptions, canonSettings, defaultCanon } from './canon'
-import { Settings, Failures } from './Panels'
+import { Settings, Failures, type SettingsTab } from './Panels'
 import { UpdateNotice, useUpdates } from './Updates'
 import { Folders } from './Folders'
 import { Inspector } from './Inspector'
@@ -169,7 +169,7 @@ function App() {
   )
   const [album, setAlbum] = useState<Album | null>(null)
   const [busy, setBusy] = useState(false)
-  const [settings, showSettings] = useState<number | null>(null)
+  const [settings, showSettings] = useState<SettingsTab | null>(null)
   const [errors, showErrors] = useState(false)
   const [popup, setPopup] = useState<Popup | null>(null)
   const [filter, setFilter] = useState<Filter>(all)
@@ -339,7 +339,7 @@ function App() {
   }
   async function launch(editor: Editor | RunPlugin = external[0], convertHif = false) {
     if (!editor) {
-      showSettings(1)
+      showSettings('editors')
       announce(t('请先添加外部程序'))
       return
     }
@@ -518,7 +518,7 @@ function App() {
       }
       if (e.ctrlKey && e.code === 'Comma') {
         e.preventDefault()
-        showSettings(0)
+        showSettings('general')
         return
       }
       if (!album || busy) return
@@ -664,8 +664,13 @@ function App() {
         >
           <FileOutput />
         </button>
-        <UpdateNotice updates={updates} show={() => showSettings(3)} />
-        <button className="icon" title={t('设置')} data-action="settings" onClick={() => showSettings(0)}>
+        <UpdateNotice updates={updates} show={() => showSettings('about')} />
+        <button
+          className="icon"
+          title={t('设置')}
+          data-action="settings"
+          onClick={() => showSettings('general')}
+        >
           <Settings2 />
         </button>
         <button

@@ -92,6 +92,7 @@ try {
     ]) {
       assert.equal(await e(query(selector + ' .section-caption button span') + '.textContent'), t(text))
     }
+    assert.equal(await e(query('.exif [data-field=gps] dd') + '.textContent'), t('无数据'))
     await click('[data-action=converter]')
     await wait('!!document.querySelector("[data-export=canon]")')
     assert.equal(
@@ -160,6 +161,15 @@ try {
     await settings()
     await change(tag)
     await layout('.dialog,.settings-tabs,.settings-row,.segmented')
+    await click('.settings-tabs [data-action=updates]:last-child')
+    assert.equal(await e(query('.settings-tabs .selected') + '.textContent'), t('关于'))
+    assert.equal(await e(query('.project-row > span') + '.textContent'), t('项目地址'))
+    assert.ok(
+      await e(
+        query('.project-license summary') + '.textContent.startsWith(' + JSON.stringify(t('许可')) + ')',
+      ),
+    )
+    await layout('.dialog,.settings-tabs,.settings-row,.project-row button')
     await close()
     await layout('.section-caption,.section-caption button,.section-body,.hist-stats,.totals,.wide,footer')
   }

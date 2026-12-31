@@ -13,6 +13,7 @@ import {
   Trash2,
   TextCursorInput,
   ExternalLink,
+  Info,
   RefreshCw,
   Palette,
   RotateCw,
@@ -25,7 +26,7 @@ import {
   FileOutput,
 } from 'lucide-react'
 import { pathKey, type Editor, type Album, type Rotation, type Changes } from './model'
-import { base, join } from './Panels'
+import { base, join, type SettingsTab } from './Panels'
 import { explorer, runPlugins, type RunPlugin } from './runPlugins'
 import type { useFileActions } from './FileActions'
 import type { Coordinates } from './metadataFields'
@@ -60,7 +61,7 @@ type Props = {
   files: ReturnType<typeof useFileActions>
   editors: Editor[]
   launch: (e: Editor | RunPlugin) => void
-  settings: (tab: number) => void
+  settings: (tab: SettingsTab) => void
   navigate: (p: string) => void
   pick: () => void
   openMap: (provider: string, gps: Coordinates) => void
@@ -119,7 +120,7 @@ function entries(p: Props): Items {
       disabled: !ids.length,
     })),
     ...(editors.length ? [null] : []),
-    { text: t('设置外部程序…'), icon: <Settings2 />, run: () => p.settings(1) },
+    { text: t('设置外部程序…'), icon: <Settings2 />, run: () => p.settings('editors') },
   ]
   const paste = {
     text: t('粘贴'),
@@ -173,8 +174,9 @@ function entries(p: Props): Items {
         importItem,
         undo,
         null,
-        { text: t('外观与设置'), icon: <Palette />, key: 'Ctrl ,', run: () => p.settings(0) },
-        { text: t('设置外部程序…'), icon: <Settings2 />, run: () => p.settings(1) },
+        { text: t('外观与设置'), icon: <Palette />, key: 'Ctrl ,', run: () => p.settings('general') },
+        { text: t('设置外部程序…'), icon: <Settings2 />, run: () => p.settings('editors') },
+        { text: t('关于'), icon: <Info />, action: 'about', run: () => p.settings('about') },
       ]
     case 'folder':
       return [

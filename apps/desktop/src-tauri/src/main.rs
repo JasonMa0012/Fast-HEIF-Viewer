@@ -250,6 +250,7 @@ fn main() {
             update::check_update,
             update::install_update,
             update::open_releases,
+            update::open_project,
             system_languages,
             startup,
             open_album,

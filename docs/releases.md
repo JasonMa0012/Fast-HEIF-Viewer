@@ -8,7 +8,7 @@
 
 ## Using updates
 
-For setup and portable copies, go to **Settings → Updates**. Startup checks run after a delay of five seconds, at most once every 24 hours. A manual check is always available. Download and restart requires confirmation. Finish pending metadata writes and file operations, and close other instances before updating. A writable local folder is required.
+For setup and portable copies, go to **Settings → About** or select **About** at the bottom of the main menu. Startup checks run after a delay of five seconds, at most once every 24 hours. A manual check is always available. Download and restart requires confirmation. Finish pending metadata writes and file operations, and close other instances before updating. A writable local folder is required.
 
 The updater uses the Windows regional format to select a route. For CN the order is `gh-proxy.com`, `ghproxy.vip`, `ghfast.top`, then GitHub. For other regions GitHub comes first. These independent third-party accelerators see the requested public release URL and the client's network address. No external IP lookup is required. Disable startup checks to avoid automatic requests. Corporate policies may restrict Windows PowerShell or network access.
 
@@ -18,7 +18,7 @@ Only the executable, bundled Canon plugin, Chinese quick reference, LICENSE and 
 
 ## 更新与恢复
 
-「设置 → 更新」可手动检查，也可关闭自动检查。启动五秒后开始自动检查，24 小时内最多一次。完成文件操作和待确认写入，退出其他实例，再点击「下载并重启」。请放在本地有写入权限的目录下。
+从主菜单末尾选择「关于」，或打开「设置 → 关于」，可手动检查更新，也可关闭自动检查。启动五秒后开始自动检查，24 小时内最多一次。完成文件操作和待确认写入，退出其他实例，再点击「下载并重启」。请放在本地有写入权限的目录下。
 
 按 Windows 区域格式选择路线。中国大陆先尝试上方三条第三方加速线路，再直连 GitHub。其他地区先直连。加速服务能看到请求的公开文件网址和网络地址。程序不查询外部 IP 定位服务。线路超时、签名校验或摘要校验失败会换线。镜像可能有缓存，必要时请直接查看 GitHub 版本页。
 

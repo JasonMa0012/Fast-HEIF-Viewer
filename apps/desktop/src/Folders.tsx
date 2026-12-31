@@ -248,7 +248,7 @@ function FieldPicker({
       name,
       items: items.filter(
         ({ id, label, name: tag }) =>
-          (!present || values[id]) &&
+          (!present || values[id]?.trim()) &&
           (!query || [name, id, tag, label, values[id]].join(' ').toLowerCase().includes(query)),
       ),
     }))
@@ -434,7 +434,7 @@ function Exif({
               {p.name}
             </div>
             {groups.map(({ group, name, items }) => {
-              const visible = items.filter(({ id }) => selected.has(id) && data[id])
+              const visible = items.filter(({ id }) => selected.has(id))
               return visible.length ? (
                 <dl key={group} aria-label={name}>
                   {group !== '常用' && <dt className="metadata-heading">{name}</dt>}
@@ -455,8 +455,10 @@ function Exif({
                             {data[id]}
                           </button>
                         </dd>
-                      ) : (
+                      ) : data[id]?.trim() ? (
                         <dd title={data[id]}>{data[id]}</dd>
+                      ) : (
+                        <dd className="dim">{t('无数据')}</dd>
                       )}
                     </div>
                   ))}

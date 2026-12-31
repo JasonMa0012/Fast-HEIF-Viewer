@@ -111,8 +111,6 @@ export function exposureText(details?: { exposure: string; aperture: string; iso
 }
 
 const common = {
-  title: '标题',
-  description: '说明',
   camera: '相机',
   lens: '镜头',
   focal: '焦距',
@@ -126,17 +124,20 @@ const common = {
 }
 export const defaultFields = Object.keys(common)
 const separate = { exposure: '快门', aperture: '光圈', iso: 'ISO' }
-const previousDefaults = defaultFields.flatMap((id) =>
+const withCaptions = ['title', 'description', ...defaultFields]
+const separateExposure = withCaptions.flatMap((id) =>
   id === 'gps' ? [] : id === 'settings' ? Object.keys(separate) : [id],
 )
 // Older versions persisted even the untouched defaults on first launch.
 export function upgradeFields(ids: string[]) {
-  return ids.length === previousDefaults.length && ids.every((id, i) => id === previousDefaults[i])
+  return [withCaptions, separateExposure].some(
+    (defaults) => ids.length === defaults.length && ids.every((id, i) => id === defaults[i]),
+  )
     ? defaultFields
     : ids
 }
 const summary = {
-  常用: { ...common, ...separate },
+  常用: { title: '标题', description: '说明', ...common, ...separate },
   文件属性: { folder: '文件夹', format: '文件格式', created: '创建时间', modified: '修改时间' },
   评分与色标: { rating: '星级', label: '色标' },
 }

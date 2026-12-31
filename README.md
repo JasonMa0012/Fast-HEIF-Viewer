@@ -22,7 +22,7 @@ A Windows photo browser built for culling Canon HDR PQ HIF files. Browse a folde
 | Area | Features |
 | --- | --- |
 | Browse | Folder tree, favorites, searchable metadata fields grouped by type, embedded Canon previews and pixel-level zoom. XMP sidecars stay out of the grid and filters |
-| EXIF metadata | GPS appears below capture time when available. Click to copy latitude and longitude. Only choosing Google Maps, Amap, Baidu Maps or OpenStreetMap sends coordinates to that service. Exposure appears on one line, e.g. `1/100 s · f/1.8 · ISO 800`. Separate fields remain available. |
+| EXIF metadata | Title and Description are optional and unpinned by default. Pinned fields stay in place across photos and show **No data** when empty. GPS appears below capture time by default. Click the coordinates to copy them. Only choosing Google Maps, Amap, Baidu Maps or OpenStreetMap sends coordinates to that service. Exposure appears on one line, e.g. `1/100 s · f/1.8 · ISO 800`. Separate fields remain available. |
 | Canon HDR View Assist | Supported Canon HDR PQ photos appear immediately on SDR displays, then switch to an optimized preview based on the camera and peak code. The Canon V.A badge lights up when the preview uses View Assist. The status bar shows the curve and peak. In **Settings → Image plugins**, toggle each plugin independently or expand Canon to adjust the camera, curve, peak, CPU threads and display scope. Requires the Microsoft HEVC Video Extensions. Other cameras keep their usual previews. |
 | Performance | Concurrency and prefetch depth adapt to load times and scrolling speed. **Settings → Performance & cache** offers manual controls, drive limits, a memory budget and disk cache options. Previews and indexes default to the system temporary folder |
 | Full-screen background | In **Settings → General**, choose Black, Near black (default), Dark gray, Medium gray or Light gray. Each has a matching bottom bar, text and controls independent of the app theme |
@@ -51,9 +51,9 @@ The Canon module defaults to **Match in-camera HDR View Assist colors** and coun
 
 ## Updates
 
-Setup and portable copies share preferences and use the same signed update channel. Uninstall the setup version from **Windows Settings → Apps → Installed apps**. Leave the app data option unchecked to keep shared preferences. If the update panel directs you to Microsoft Store, use the Store to check for updates.
+Setup and portable copies share preferences and use the same signed update channel. Uninstall the setup version from **Windows Settings → Apps → Installed apps**. Leave the app data option unchecked to keep shared preferences. If the About tab directs you to Microsoft Store, use the Store to check for updates.
 
-**Settings → Updates** checks automatically at most once per day at startup. You can turn this off or check manually. Select **Download and restart** when ready. Close other instances first. The app verifies the signed manifest and the ZIP digest before it replaces its own files. It never uploads photos or EXIF to check for updates.
+Choose **About** at the bottom of the main menu or open **Settings → About**. The last tab shows the current version, a link to the GitHub project and the full MIT license, available offline. You can check for updates manually or turn off automatic checks, which run at startup at most once per day. Select **Download and restart** when ready. Close other instances first. The app verifies the signed manifest and the ZIP digest before it replaces its own files. It never uploads photos or EXIF to check for updates.
 
 For Windows region **China**, the viewer tries GitHub accelerators first and GitHub directly last. Elsewhere it starts with GitHub. The check uses Windows PowerShell and the system proxy. See [update routes and release signing](docs/releases.md) for network access and recovery instructions.
 

@@ -906,6 +906,47 @@ hr {
 .updates .settings-row {
   padding: 8px 0;
 }
+.project-row {
+  flex-wrap: wrap;
+}
+.project-row button,
+.project-license summary span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pink);
+}
+.project-row button {
+  padding-inline: 0;
+  white-space: normal;
+  text-align: left;
+}
+.project-row button span {
+  user-select: text;
+}
+.project-row button:hover span {
+  text-decoration: underline;
+}
+.project-license summary {
+  cursor: pointer;
+}
+.project-license[open] svg {
+  transform: rotate(180deg);
+}
+.project-license pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 30vh;
+  overflow: auto;
+  padding: 12px;
+  margin-bottom: 0;
+  background: var(--input);
+  border-radius: 6px;
+  font: inherit;
+  font-size: var(--text-small);
+  line-height: 1.5;
+  user-select: text;
+}
 .update-available h3 {
   margin: 16px 0 10px;
   color: var(--pink);

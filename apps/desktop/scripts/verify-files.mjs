@@ -304,6 +304,21 @@ try {
   for (const n of ['02.HIF', '02b.HIF']) await checkGps(n, 34.125, -120.5)
   const gps = '.exif [data-field=date] + [data-field=gps] .gps-link'
   await wait(el(gps) + '?.textContent==="34.125000, -120.500000"')
+  const pinned = '[...document.querySelectorAll(".exif [data-field]")].map(row=>row.dataset.field)'
+  const fields = await e(pinned)
+  assert.deepEqual(fields, [
+    'camera',
+    'lens',
+    'focal',
+    'date',
+    'gps',
+    'settings',
+    'size',
+    'bytes',
+    'backend',
+    'color',
+  ])
+  const emptyGps = '.exif [data-field=date] + [data-field=gps] dd'
   const exposure = '.exif [data-field=gps] + [data-field=settings] dd'
   assert.equal(await e(el(exposure) + '.textContent'), '1/250 s · f/2.8 · ISO 100')
   assert.equal(
@@ -356,6 +371,8 @@ try {
   await e('delete navigator.clipboard.writeText')
   await undoBoth()
   await wait('!document.querySelector(".gps-link")')
+  assert.equal(await e(el(emptyGps) + '?.textContent'), '无数据')
+  assert.deepEqual(await e(pinned), fields)
   console.log('PASS migrated EXIF layout, GPS clipboard, map dispatch, exact undo')
   for (const [suffix, content] of [
     ['csv', 'time,longitude,latitude\n2024-01-02T11:00:01Z,120,30\n2024-01-02T11:00:05Z,124,34'],
@@ -401,12 +418,20 @@ try {
   await settled()
   await wait('document.querySelector(".gps-link")?.textContent==="-12.125000, 123.250000"')
   await click(hif)
-  await wait('!document.querySelector(".gps-link")')
+  await wait(el(exposure) + '?.textContent==="1/250 s · f/2.8 · ISO 100"')
+  assert.equal(await e(el(emptyGps) + '?.textContent'), '无数据')
+  assert.equal(await e('!!document.querySelector(".gps-link")'), false)
+  assert.deepEqual(await e(pinned), fields)
+  await shot('pinned-metadata')
   await click(picture)
   await wait('!!document.querySelector(".gps-link")')
+  assert.equal(await e(el(exposure) + '?.textContent'), '无数据')
+  assert.deepEqual(await e(pinned), fields)
   await key('KeyZ', 90, true)
   await settled()
   await wait('!document.querySelector(".gps-link")')
+  assert.equal(await e(el(emptyGps) + '?.textContent'), '无数据')
+  console.log('PASS pinned metadata keeps its order across files and empty GPS is plain text')
   if (haveRaw) {
     await click(tile('03.CR3'))
     await wait('document.querySelector(".exif").innerText.includes("尺寸")')
@@ -448,13 +473,28 @@ try {
   await shot('metadata-editor')
   await click('.tag-editor .primary')
   await settled()
-  assert.match(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
+  assert.deepEqual(await e(pinned), fields)
   await click('.exif button[title="自定义元数据显示"]')
   assert.ok(await e('document.querySelectorAll(".metadata-groups details").length >= 12'))
   assert.ok(await e('document.querySelectorAll(".field-list label").length >= 180'))
   await shot('metadata-picker')
-  await click('.field-list label:first-child')
+  await click('.metadata-controls input[type=checkbox]')
+  assert.ok(await e('!!document.querySelector(".field-list input[value=title]")'))
+  assert.equal(await e('!!document.querySelector(".field-list input[value=gps]")'), false)
+  await click('.metadata-controls input[type=checkbox]')
+  for (const id of ['title', 'description']) {
+    const input = '.field-list input[value=' + id + ']'
+    assert.equal(await e(el(input) + '.checked'), false)
+    await click(input)
+  }
   await click('dialog .primary')
+  assert.deepEqual(await e(pinned), ['title', 'description', ...fields])
+  assert.equal(await e(el('.exif [data-field=title] dd') + '.textContent'), '照片标题 & 说明')
+  assert.equal(await e(el('.exif [data-field=description] dd') + '.textContent'), '无数据')
+  await click('.exif button[title="自定义元数据显示"]')
+  await click('dialog .actions button:not(.primary)')
+  await click('dialog .primary')
+  assert.deepEqual(await e(pinned), fields)
   assert.doesNotMatch(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
   assert.match(await readFile(file('01.xmp'), 'utf8'), /照片标题 &amp; 说明/)
   assert.deepEqual(await readFile(file('01.bmp')), bitmap())

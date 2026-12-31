@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getVersion } from '@tauri-apps/api/app'
 import { invoke } from '@tauri-apps/api/core'
-import { ArrowUpCircle, Download, ExternalLink, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { ArrowUpCircle, ChevronDown, Download, ExternalLink, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { bundle } from '../src-tauri/tauri.conf.json'
+import license from '../../../LICENSE?raw'
 import { errorText, t } from './i18n'
 import { persist, read, usePreference } from './session'
 
@@ -129,7 +131,46 @@ export function UpdateNotice({ updates, show }: { updates: Updates; show: () => 
   )
 }
 
-export function UpdateSettings({ updates: u }: { updates: Updates }) {
+function ProjectInfo({ disabled }: { disabled: boolean }) {
+  const [failed, setFailed] = useState(false)
+  async function openProject() {
+    setFailed(false)
+    try {
+      await invoke('open_project')
+    } catch {
+      setFailed(true)
+    }
+  }
+  return (
+    <>
+      <div className="settings-row project-row">
+        <span>{t('项目地址')}</span>
+        <button data-action="open-project" disabled={disabled} onClick={openProject}>
+          <span>{bundle.homepage}</span>
+          <ExternalLink />
+        </button>
+      </div>
+      {failed && (
+        <p role="alert" className="warning">
+          {t('无法打开项目地址')}
+        </p>
+      )}
+      <details className="project-license">
+        <summary className="settings-row">
+          {t('许可')}
+          <span>
+            MIT License <ChevronDown />
+          </span>
+        </summary>
+        <pre lang="en" tabIndex={0}>
+          {license}
+        </pre>
+      </details>
+    </>
+  )
+}
+
+export function AboutSettings({ updates: u }: { updates: Updates }) {
   const checking = u.phase === 'checking'
   const version = (
     <div>
@@ -144,6 +185,7 @@ export function UpdateSettings({ updates: u }: { updates: Updates }) {
       <section className="updates">
         <div className="settings-row">{version}</div>
         <p role="status">{t('请在 Microsoft Store 中检查更新。')}</p>
+        <ProjectInfo disabled={false} />
       </section>
     )
   }
@@ -214,6 +256,7 @@ export function UpdateSettings({ updates: u }: { updates: Updates }) {
           </button>
         </div>
       )}
+      <ProjectInfo disabled={u.installing} />
     </section>
   )
 }

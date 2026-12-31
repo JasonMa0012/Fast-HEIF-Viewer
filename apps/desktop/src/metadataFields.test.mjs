@@ -37,14 +37,14 @@ test('metadata choices are unique and available even before opening a file', () 
   assert.equal(catalog.find(({ group }) => group === 'GPS').items.length, 32)
   assert.deepEqual(
     catalog[0].items.map(({ id }) => id),
-    [...defaultFields, 'exposure', 'aperture', 'iso'],
+    ['title', 'description', ...defaultFields, 'exposure', 'aperture', 'iso'],
   )
   assert.deepEqual(defaultFields.filter(needsDetails), ['gps'])
   assert.ok(needsDetails('EXIF.42033'))
   assert.ok(needsDetails('modified'))
 })
 
-test('only the previous defaults migrate to GPS and one exposure row', () => {
+test('both previous defaults migrate without pinning title or description', () => {
   const old = [
     'title',
     'description',
@@ -60,9 +60,7 @@ test('only the previous defaults migrate to GPS and one exposure row', () => {
     'backend',
     'color',
   ]
-  assert.deepEqual(upgradeFields(old), [
-    'title',
-    'description',
+  assert.deepEqual(defaultFields, [
     'camera',
     'lens',
     'focal',
@@ -74,9 +72,24 @@ test('only the previous defaults migrate to GPS and one exposure row', () => {
     'backend',
     'color',
   ])
-  for (const saved of [[], old.slice(1), [...old, 'GPS.2'], ['date', 'iso'], defaultFields]) {
+  const previous = ['title', 'description', ...defaultFields]
+  assert.deepEqual(upgradeFields(old), defaultFields)
+  assert.deepEqual(upgradeFields(previous), defaultFields)
+  for (const saved of [
+    [],
+    old.slice(1),
+    [...old, 'GPS.2'],
+    ['date', 'iso'],
+    defaultFields,
+    ['title', ...defaultFields],
+    [...defaultFields, 'title', 'description'],
+    [...previous, 'EXIF.42033'],
+  ]) {
     assert.deepEqual(upgradeFields(saved), saved)
   }
+})
+
+test('exposure combines available values only', () => {
   assert.equal(
     exposureText({ exposure: '1/100 s', aperture: 'f/1.8', iso: '800' }),
     '1/100 s · f/1.8 · ISO 800',

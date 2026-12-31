@@ -11,7 +11,7 @@ import { launch, recycleFixture } from './cdp.mjs'
 
 function mockUpdates() {
   const original = window.fetch
-  const mock = (window.mockUpdates = { checks: 0, installs: 0, links: 0, result: 'network' })
+  const mock = (window.mockUpdates = { checks: 0, installs: 0, links: 0, projects: 0, result: 'network' })
   // A rejected fetch would cause Tauri to fall back to native postMessage.
   // Represent every simulated failure as a successful transport response.
   const reply = (data, failed = false) =>
@@ -34,6 +34,9 @@ function mockUpdates() {
         return reply(mock.result, typeof mock.result === 'string')
       case 'open_releases':
         mock.links++
+        return reply(null)
+      case 'open_project':
+        mock.projects++
         return reply(null)
       case 'install_update':
         mock.installs++
@@ -94,6 +97,28 @@ try {
   await reload()
   assert.equal(await e('mockUpdates.nativeStoreManaged'), false)
   await wait('mockUpdates.checks===1')
+  await click('.brand.menu-trigger')
+  const about = '.popup button[data-action=about]:last-child'
+  await wait('!!' + el(about))
+  assert.equal(await e(el(about) + '.title'), '关于')
+  await view.screenshot(path.join(out, 'ui-tests/about-menu.png'))
+  await click(about)
+  await wait('!!' + el('.updates'))
+  assert.equal(await e(el('.settings-tabs .selected:last-child') + '.textContent'), '关于')
+  assert.equal(
+    await e(el('[data-action=open-project]') + '.textContent'),
+    'https://github.com/JasonMa0012/Fast-HEIF-Viewer',
+  )
+  await view.screenshot(path.join(out, 'ui-tests/about.png'))
+  await click('[data-action=open-project]')
+  await wait('mockUpdates.projects===1')
+  await click('.project-license summary')
+  const license = await readFile(new URL('../../../LICENSE', import.meta.url), 'utf8')
+  assert.equal(await e(el('.project-license[open] pre') + '.textContent'), license.replaceAll('\r\n', '\n'))
+  await click('[data-action=performance]')
+  await wait('!!' + el('.performance'))
+  await close()
+  console.log('PASS main menu opens final About tab, project link, full license and performance tab')
   await settings()
   assert.equal(await e(el(automatic) + '.checked'), true)
   assert.match(await e(el('.update-current') + '.innerText'), /\d+\.\d+\.\d+/)
@@ -178,6 +203,9 @@ try {
   await reload()
   await settings()
   await wait('document.querySelector(".updates")?.innerText.includes("Microsoft Store")')
+  assert.ok(
+    await e('!!document.querySelector(".project-license") && !!document.querySelector(".project-row")'),
+  )
   assert.match(await e(el('.update-current') + '.innerText'), /\d+\.\d+\.\d+/)
   assert.equal(await e('!!document.querySelector("' + [check, install, automatic].join(',') + '")'), false)
   await delay(5200)

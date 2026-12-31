@@ -21,11 +21,11 @@ npm run test:files
 
 - `verify:unit` 检查前端模型、翻译与占位符、发布构建、Rust 测试、许可清单及静态检查。也可在根目录单独运行 `tests/verify-unit.bat`。
 - `test:installer` 本地重新打包独立名称的安装器，托管 CI 使用原名安装器。验证拒绝覆盖其他卸载器、带空格的中文路径、开始菜单和桌面快捷方式默认值、卸载项、五个文件摘要、安装版启动和 Canon 加载。通过资源管理器读取开始菜单快捷方式的 Unicode 目标，与预期 EXE 分别解析为实际路径后比较。用临时注册项模拟旧版本，核对便携路径不会改写版本，重装后卸载并保留额外文件。交互复核时应再检查完成页默认启动、主动勾选桌面图标和卸载后移除。
-- `package:msix -- -Preview` 执行 SDK 清单校验、生成未签名包并核对九个输入文件。`test:updates` 在独立 WebView2 下模拟商店身份，检查自动与手动更新入口。可选的 [MSIX 包身份实测](releases.md) 会调用 Windows 的 `Invoke-CommandInDesktopPackage` 验证程序启动、插件和原生更新拦截，不修改开发人员模式或信任证书。
+- `package:msix -- -Preview` 执行 SDK 清单校验、生成未签名包并核对九个输入文件。`test:updates` 在独立 WebView2 下模拟商店身份，检查自动与手动更新入口。同时验证主菜单末项直达设置的「关于」页、项目地址、离线许可全文及性能页切换。可选的 [MSIX 包身份实测](releases.md) 会调用 Windows 的 `Invoke-CommandInDesktopPackage` 验证程序启动、插件和原生更新拦截，不修改开发人员模式或信任证书。
 - `images.ps1 -Portable` 编译原生测试，生成 8 种 EXIF 方向的 JPEG，检查裁切、缩放和 Shell 预览。Canon 插件检查合成横竖 HIF 的 24 块布局、PQ、缩略图、EXIF、XMP 和损坏头。Rust 在内存中定位并改写主图关联的 XMP，拒绝丢失关联的包。对横竖两份样本测试修改机型、ISO、标题、EXIF 和 XMP GPS 后的图块完整性。这一档不解码 HEVC 像素。
-- `test:languages` 使用两张合成 BMP，读取 Windows 语言偏好并切换全部 11 种界面语言。检查设置、侧栏、运行菜单、选区、筛选条件、重载后的偏好和 800 × 600 布局。区域匹配、备选语言与英语回退通过隔离的 WebView 模拟，不修改 Windows 设置。
+- `test:languages` 使用两张合成 BMP，读取 Windows 语言偏好并切换全部 11 种界面语言。检查设置、关于页、侧栏、运行菜单、选区、筛选条件、重载后的偏好和 800 × 600 布局。区域匹配、备选语言与英语回退通过隔离的 WebView 模拟，不修改 Windows 设置。
 - `test:files` 使用 BMP、HIF、文本、未知扩展名和无后缀文件。检查目录恢复与收藏、Shell 图标、直方图、星级、色标和筛选、旋转与撤销、标题与自定义 EXIF、旁车写入和原文件字节、拖放确认、重名策略、重命名、新建子目录、移动和复制到预设目录、删除确认、整批修改标题、手填 GPS、CSV / GPX 插值、逐张读取写入的 EXIF 与 XMP 坐标以及撤销后的字节一致性。调用 Photoshop、Camera Raw、资源管理器的请求在测试中拦截，核对运行菜单、参数和取消行为。
-- `test:files` 同时检查旧默认字段迁移、合并曝光、GPS 行、切图、旁车及复制失败时菜单仍可用。默认拦截坐标复制和地图启动，不会把位置发到外部。仅在可以覆盖系统剪贴板的测试环境设置 `FHV_TEST_CLIPBOARD=1`，使用合成位置核验 Windows 剪贴板。地图链接由 Rust 测试分别检查坐标顺序、范围和 WGS-84 参数。
+- `test:files` 同时检查旧默认字段迁移、标题和说明的按需勾选与恢复默认、合并曝光、GPS 行、旁车及复制失败时菜单仍可用。切图后勾选字段的顺序应保持不变，缺值显示「无数据」，空 GPS 行没有地图按钮。「仅显示当前文件的字段」仍按实际值筛选。默认拦截坐标复制和地图启动，不会把位置发到外部。仅在可以覆盖系统剪贴板的测试环境设置 `FHV_TEST_CLIPBOARD=1`，使用合成位置核验 Windows 剪贴板。地图链接由 Rust 测试分别检查坐标顺序、范围和 WGS-84 参数。
 - 跨窗口拖放分两段验证。界面测试检查两张选中照片拖到窗口边缘后传给 `drag_files` 的完整选择。Rust 的 `explorer_folder_accepts_dragged_selection` 把真实 OLE 数据交给 Windows 文件夹的 IDropTarget 并核对内容。两段测试未覆盖跨窗口连续鼠标手势。CF_HDROP 测试不替换桌面剪贴板。
 
 [桌面驱动](../apps/desktop/scripts/cdp.mjs) 使用独立的临时相册、应用缓存、WebView2 配置和本地调试端口。截图位于 `out/ui-tests`。脚本在本地尝试把专用临时目录送入回收站，失败时保留并报告路径。GitHub 托管运行器由平台回收临时卷。

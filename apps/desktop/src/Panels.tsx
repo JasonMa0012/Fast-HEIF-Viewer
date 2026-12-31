@@ -29,7 +29,7 @@ import {
 } from 'lucide-react'
 import { loupeTones, type Editor, type LoupeTone, type Theme } from './model'
 import type { Session } from './session'
-import { UpdateSettings, type Updates } from './Updates'
+import { AboutSettings, type Updates } from './Updates'
 import { limits, queue, ranges, type Limits } from './loading'
 export function base(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path
@@ -169,12 +169,21 @@ export function WheelDialog({ close }: { close: (value?: WheelMode) => void }) {
   )
 }
 
+const settingsTabs = [
+  ['general', '通用'],
+  ['editors', '外部程序'],
+  ['plugins', '图像插件'],
+  ['performance', '性能与缓存'],
+  ['about', '关于'],
+] as const
+export type SettingsTab = (typeof settingsTabs)[number][0]
+
 type SettingsProps = {
   tone: LoupeTone
   setTone: (id: LoupeTone['id']) => void
   wheel: WheelMode
   setWheel: (mode: WheelMode) => void
-  initialTab?: number
+  initialTab: SettingsTab
   loading: Limits
   cachePath: string
   apply: (options: Limits) => Promise<void>
@@ -204,7 +213,7 @@ type SettingsProps = {
 }
 export function Settings(p: SettingsProps) {
   const { preference, locale } = useLanguage()
-  const [tab, select] = useState(p.initialTab ?? 0)
+  const [tab, select] = useState(p.initialTab)
   const [saving, setSaving] = useState(false)
   async function add() {
     const path = await open({
@@ -217,19 +226,19 @@ export function Settings(p: SettingsProps) {
   return (
     <Dialog title={t('设置')} close={p.close} locked={p.updates.installing || saving}>
       <div className="settings-tabs">
-        {[t('通用'), t('外部程序'), t('图像插件'), t('更新'), t('性能与缓存')].map((label, i) => (
+        {settingsTabs.map(([id, label]) => (
           <button
-            key={i}
-            className={i === tab ? 'tab selected' : 'tab'}
-            data-action={i === 3 ? 'updates' : i === 4 ? 'performance' : undefined}
+            key={id}
+            className={id === tab ? 'tab selected' : 'tab'}
+            data-action={id === 'about' ? 'updates' : id}
             disabled={p.updates.installing || saving}
-            onClick={() => select(i)}
+            onClick={() => select(id)}
           >
-            {label}
+            {t(label)}
           </button>
         ))}
       </div>
-      {tab === 0 && (
+      {tab === 'general' && (
         <>
           <IconHeader icon={<SlidersHorizontal />}>{t('界面与选片')}</IconHeader>
           <label className="settings-row">
@@ -334,7 +343,7 @@ export function Settings(p: SettingsProps) {
           </p>
         </>
       )}
-      {tab === 1 && (
+      {tab === 'editors' && (
         <>
           <IconHeader icon={<ExternalLink />}>{t('外部程序')}</IconHeader>
           <p className="muted">{t('按 R 将所选原片交给第一项。每张照片作为一个独立的文件路径参数传入。')}</p>
@@ -370,9 +379,7 @@ export function Settings(p: SettingsProps) {
           </button>
         </>
       )}
-      {tab === 3 && <UpdateSettings updates={p.updates} />}
-      {tab === 4 && <Performance {...p} saving={saving} setSaving={setSaving} />}
-      {tab === 2 && (
+      {tab === 'plugins' && (
         <>
           <IconHeader icon={<Puzzle />}>{t('图像插件')}</IconHeader>
           {p.plugins.map((name, i) => (
@@ -394,6 +401,8 @@ export function Settings(p: SettingsProps) {
           </p>
         </>
       )}
+      {tab === 'performance' && <Performance {...p} saving={saving} setSaving={setSaving} />}
+      {tab === 'about' && <AboutSettings updates={p.updates} />}
     </Dialog>
   )
 }
