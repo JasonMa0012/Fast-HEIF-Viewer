@@ -56,7 +56,7 @@ pub struct Request {
     tile: u32,
 }
 #[repr(C)]
-struct Image {
+pub(crate) struct Image {
     pixels: *mut u8,
     width: u32,
     height: u32,
@@ -110,6 +110,8 @@ pub struct CanonOptions {
     pub lanes: u32,
 }
 
+pub(crate) type CanonExport =
+    unsafe extern "C" fn(*const u16, Cancel, *const c_void, *mut Image) -> i32;
 type Cancel = unsafe extern "C" fn(*const c_void) -> u32;
 type CanonRelease = unsafe extern "C" fn();
 type CanonPreview = unsafe extern "C" fn(
@@ -127,6 +129,7 @@ pub struct Plugin {
     probe: Probe,
     preview: Preview,
     canon: Option<CanonPreview>,
+    pub convert: Option<CanonExport>,
     release: Option<CanonRelease>,
     pub fingerprint: Option<String>,
     _lib: Owned<HMODULE>,
@@ -183,6 +186,9 @@ impl Plugin {
             .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, CanonRelease>(f));
         // The optional extension is enabled only as a complete pair.
         let canon = release.and(canon);
+        let convert = canon
+            .and(GetProcAddress(*lib, s!("fhv_canon_export_v1")))
+            .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, CanonExport>(f));
         let fingerprint = canon.and_then(|_| {
             use sha2::{Digest, Sha256};
             fs::read(path)
@@ -198,6 +204,7 @@ impl Plugin {
             probe,
             preview,
             canon,
+            convert,
             release: canon.and(release),
             fingerprint,
             _lib: lib,
@@ -218,7 +225,12 @@ fn load_built_plugin_by_absolute_path_only() {
     // build.rs produced this specific module from the in-tree V2 implementation.
     let plugin = unsafe { Plugin::load(&path) }.unwrap();
     assert_eq!(plugin.name, "Canon");
-    assert!(plugin.canon.is_some() && plugin.release.is_some() && plugin.fingerprint.is_some());
+    assert!(
+        plugin.convert.is_some()
+            && plugin.canon.is_some()
+            && plugin.release.is_some()
+            && plugin.fingerprint.is_some()
+    );
 }
 
 pub struct Backends {
@@ -320,7 +332,16 @@ impl Backends {
         if hr != 0 || !out.valid() {
             return Err(format!("Windows 无法读取文件信息 (0x{hr:08X})"));
         }
-        Ok(out.attrs("Windows"))
+        let mut attrs = out.attrs("Windows");
+        if crate::catalog::heif_type(&crate::catalog::ext(path)) {
+            attrs.xmp = crate::metadata::heif_xmp(path);
+        } else if matches!(
+            crate::catalog::ext(path).as_str(),
+            "jpg" | "jpeg" | "jpe" | "jfif" | "png"
+        ) {
+            attrs.xmp = crate::metadata::advanced::packet_region(path);
+        }
+        Ok(attrs)
     }
 
     pub fn decode(
@@ -387,7 +408,7 @@ fn shell_preview(path: &[u16], req: &Request) -> Result<Vec<u8>, String> {
 }
 
 impl Image {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             pixels: std::ptr::null_mut(),
             width: 0,

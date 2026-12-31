@@ -1,5 +1,6 @@
 // A packaged WebView2, real Shell thumbnail providers and private copies only.
 import { mkdtemp, mkdir, writeFile, copyFile, readFile, readdir, stat } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +28,7 @@ try {
   await writeFile(file('06'), 'no extension')
   await writeFile(file('07.XmP'), 'unassociated')
   await writeFile(path.join(dest, '04.txt'), 'original')
-  view = await launch(exe)
+  view = await launch(exe, [], { TMP: root, TEMP: root })
   await useChineseControls(view)
   const { command, evaluate: e, until } = view
   await command('Emulation.setDeviceMetricsOverride', {
@@ -226,6 +227,107 @@ try {
   ])
   assert.equal(await e(el('.tree .nav-item.active') + '.dataset.folder'), album)
   console.log('PASS File Explorer from the grid selection, empty grid space, folder tree and favorites')
+  // A real, multi-file metadata transaction and byte-for-byte undo.
+  const second = tile('02b.HIF')
+  const originals = await Promise.all(['02.HIF', '02b.HIF'].map((n) => readFile(file(n))))
+  const both = async (action) => {
+    await click(hif)
+    await click(second, 'left', true)
+    await click(hif, 'right')
+    await click('.popup [data-action=' + action + ']')
+    await wait('!!document.querySelector(".tag-editor footer")')
+  }
+  const undoBoth = async () => {
+    await key('KeyZ', 90, true)
+    await settled()
+    for (const [i, n] of ['02.HIF', '02b.HIF'].entries())
+      assert.deepEqual(await readFile(file(n)), originals[i])
+  }
+  await both('metadata')
+  await click('[data-tag="XMP-dc:Title"] textarea')
+  await command('Input.insertText', { text: '批量测试' })
+  await click('.tag-editor .primary')
+  await settled()
+  for (const n of ['02.HIF', '02b.HIF']) assert.ok((await readFile(file(n))).includes('批量测试'))
+  await undoBoth()
+  // Read back both the EXIF hemisphere flags and signed XMP coordinates from disk.
+  async function checkGps(name, lat, lon) {
+    const exiftool = fileURLToPath(
+      new URL('../node_modules/exiftool-vendored.exe/bin/exiftool.exe', import.meta.url),
+    )
+    const [tags] = JSON.parse(
+      execFileSync(
+        exiftool,
+        [
+          '-config',
+          '',
+          '-j',
+          '-n',
+          '-G1',
+          '-GPS:GPSLatitude',
+          '-GPS:GPSLongitude',
+          '-GPS:GPSLatitudeRef',
+          '-GPS:GPSLongitudeRef',
+          '-XMP-exif:GPSLatitude',
+          '-XMP-exif:GPSLongitude',
+          '-',
+        ],
+        {
+          input: await readFile(file(name)),
+          encoding: 'utf8',
+          env: { ...process.env, LC_ALL: 'C' },
+          windowsHide: true,
+        },
+      ),
+    )
+    assert.equal(tags['GPS:GPSLatitude'], Math.abs(lat))
+    assert.equal(tags['GPS:GPSLongitude'], Math.abs(lon))
+    assert.equal(tags['GPS:GPSLatitudeRef'], lat < 0 ? 'S' : 'N')
+    assert.equal(tags['GPS:GPSLongitudeRef'], lon < 0 ? 'W' : 'E')
+    assert.equal(tags['XMP-exif:GPSLatitude'], lat)
+    assert.equal(tags['XMP-exif:GPSLongitude'], lon)
+  }
+  await both('gps')
+  await click('[data-gps=pair]')
+  await command('Input.insertText', { text: '-120.5, 34.125' })
+  await wait('document.querySelectorAll(".geo-preview strong").length===2')
+  await click('.tag-editor .primary')
+  await settled()
+  for (const n of ['02.HIF', '02b.HIF']) await checkGps(n, 34.125, -120.5)
+  await undoBoth()
+  for (const [suffix, content] of [
+    ['csv', 'time,longitude,latitude\n2024-01-02T11:00:01Z,120,30\n2024-01-02T11:00:05Z,124,34'],
+    [
+      'gpx',
+      '<gpx xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg><trkpt lat="30" lon="120"><time>2024-01-02T11:00:01Z</time></trkpt><trkpt lat="34" lon="124"><time>2024-01-02T11:00:05Z</time></trkpt></trkseg></trk></gpx>',
+    ],
+  ]) {
+    await both('gps')
+    await click('[data-gps=track]')
+    await e(
+      '(()=>{const s=document.querySelector("[data-gps=zone]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(s,"0");s.dispatchEvent(new Event("input",{bubbles:true}))})()',
+    )
+    const track = path.join(root, 'route.' + suffix)
+    await writeFile(track, content)
+    const {
+      root: { nodeId },
+    } = await command('DOM.getDocument')
+    const input = await command('DOM.querySelector', { nodeId, selector: '[data-gps=file]' })
+    await command('DOM.setFileInputFiles', { nodeId: input.nodeId, files: [track] })
+    await wait('document.querySelectorAll(".geo-preview strong").length===2')
+    assert.deepEqual(
+      await e('[...document.querySelectorAll(".geo-preview strong")].map(s=>s.textContent).sort()'),
+      ['31.0000000, 121.0000000', '32.0000000, 122.0000000'],
+    )
+    await shot('gps-' + suffix)
+    await click('.tag-editor .primary')
+    await settled()
+    await checkGps('02.HIF', 31, 121)
+    await checkGps('02b.HIF', 32, 122)
+    await undoBoth()
+  }
+  console.log('PASS batch edit, manual GPS, CSV, GPX interpolation, exact undo')
+  await click(picture)
   await click('[data-write=sidecar]')
   await wait('document.querySelector("[data-write=sidecar]").ariaPressed==="true"')
   if (haveRaw) {
@@ -261,10 +363,13 @@ try {
   await settled()
   assert.equal(await e(el(picture) + '.clientHeight<' + el(picture) + '.clientWidth'), true)
   await click(picture, 'right')
-  await click('.popup [title="编辑标题和说明…"]')
-  await click('.file-dialog input[type=text]')
+  for (const title of ['全屏查看', '星级', '色标', '移到 _Rejected'])
+    assert.equal(await e('!!' + el('.popup [title="' + title + '"]')), false)
+  await click('.popup [data-action=metadata]')
+  await click('[data-tag="XMP-dc:Title"] textarea')
   await command('Input.insertText', { text: '照片标题 & 说明' })
-  await click('.file-dialog button[type=submit]')
+  await shot('metadata-editor')
+  await click('.tag-editor .primary')
   await settled()
   assert.match(await e('document.querySelector(".exif").innerText'), /照片标题 & 说明/)
   await click('.exif button[title="自定义元数据显示"]')
@@ -343,7 +448,13 @@ try {
   await refreshed(() => click('[data-transfer=copy]'))
   assert.equal(await readFile(path.join(dest, '备份', '04.txt'), 'utf8'), 'plain')
   await click(txt, 'right')
-  await click('.popup [title="移到 _Rejected"]')
+  await click('.popup [title="复制到"]')
+  await click('.submenu [title="_Selected"]')
+  await refreshed(() => click('[data-transfer=copy]'))
+  assert.equal(await readFile(path.join(dest, '_Selected', '04.txt'), 'utf8'), 'plain')
+  await click(txt, 'right')
+  await click('.popup [title="移动到"]')
+  await click('.submenu [title="_Rejected"]')
   await refreshed(() => click('[data-transfer=move]'))
   assert.equal(await readFile(path.join(dest, '_Rejected', '04.txt'), 'utf8'), 'plain')
   assert.equal(await stat(path.join(dest, '04.txt')).catch(() => null), null)

@@ -53,6 +53,7 @@ pub struct Edit {
     pub revision: String,
     pub rating: Option<u8>,
     pub changes: Option<metadata::Changes>,
+    pub tags: Option<metadata::advanced::Tags>,
     pub sequence: u64,
     pub undo: Option<u64>,
 }
@@ -89,6 +90,10 @@ impl Scan {
     }
 }
 
+enum Restore {
+    Quick(Box<metadata::Record>),
+    Tags(metadata::advanced::Backup),
+}
 #[derive(Serialize)]
 pub struct Photo {
     pub name: String,
@@ -103,7 +108,7 @@ pub struct Photo {
     #[serde(skip)]
     scan: Mutex<Option<Scan>>,
     #[serde(skip)]
-    history: Mutex<VecDeque<(u64, metadata::WriteMode, metadata::Record)>>,
+    history: Mutex<VecDeque<(u64, metadata::WriteMode, Restore)>>,
     #[serde(skip)]
     key: String,
     #[serde(skip)]
@@ -121,10 +126,11 @@ pub struct Album {
     pub entries: Vec<Photo>,
     pub focus: usize,
     #[serde(skip)]
-    plugins: Vec<bool>,
+    pub(crate) plugins: Vec<bool>,
 }
 pub struct Store {
     pub engines: Backends,
+    pub tags: metadata::advanced::Tool,
     pub active: Mutex<Option<Arc<Album>>>,
     pub generation: AtomicU64,
     pub cache: crate::cache::Cache,
@@ -157,7 +163,7 @@ fn lower(p: &Path) -> String {
         .to_string_lossy()
         .to_lowercase()
 }
-fn ext(p: &Path) -> String {
+pub(crate) fn ext(p: &Path) -> String {
     p.extension()
         .unwrap_or_default()
         .to_string_lossy()
@@ -201,29 +207,31 @@ pub(crate) fn raw_type(extension: &str) -> bool {
             | "x3f"
     )
 }
+pub(crate) fn heif_type(extension: &str) -> bool {
+    matches!(extension, "hif" | "heif" | "heic")
+}
 pub(crate) fn photo_type(extension: &str) -> bool {
-    matches!(
-        extension,
-        "hif"
-            | "heif"
-            | "heic"
-            | "jpg"
-            | "jpeg"
-            | "jpe"
-            | "jfif"
-            | "png"
-            | "tiff"
-            | "tif"
-            | "bmp"
-            | "webp"
-            | "avif"
-            | "jxr"
-            | "hdp"
-            | "wdp"
-            | "gif"
-            | "ico"
-            | "jxl"
-    ) || raw_type(extension)
+    heif_type(extension)
+        || matches!(
+            extension,
+            "jpg"
+                | "jpeg"
+                | "jpe"
+                | "jfif"
+                | "png"
+                | "tiff"
+                | "tif"
+                | "bmp"
+                | "webp"
+                | "avif"
+                | "jxr"
+                | "hdp"
+                | "wdp"
+                | "gif"
+                | "ico"
+                | "jxl"
+        )
+        || raw_type(extension)
 }
 fn stamp(m: &fs::Metadata) -> (u64, u64, u64) {
     (m.file_size(), m.last_write_time(), m.creation_time())
@@ -231,7 +239,7 @@ fn stamp(m: &fs::Metadata) -> (u64, u64, u64) {
 
 // Compare filename components in Explorer order, e.g. IMG2 before IMG10.
 // Prepare the UTF-16 keys once per entry rather than once per comparison.
-fn sort_by_name<T>(items: &mut [T], path: impl Fn(&T) -> &Path) {
+pub(crate) fn sort_by_name<T>(items: &mut [T], path: impl Fn(&T) -> &Path) {
     struct Name(Vec<u16>);
     impl PartialEq for Name {
         fn eq(&self, other: &Self) -> bool {
@@ -257,7 +265,7 @@ fn sort_by_name<T>(items: &mut [T], path: impl Fn(&T) -> &Path) {
     });
 }
 
-fn visible(meta: &fs::Metadata) -> bool {
+pub(crate) fn visible(meta: &fs::Metadata) -> bool {
     meta.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM).0 == 0
 }
 
@@ -306,6 +314,7 @@ impl Store {
         let cache = crate::cache::Cache::new(cache);
         Self {
             engines,
+            tags: Default::default(),
             active: Mutex::default(),
             generation: AtomicU64::new(0),
             cache,
@@ -388,10 +397,12 @@ impl Store {
                     xmps.get(&s),
                     xmps.get(&path.file_name().unwrap().to_string_lossy().to_lowercase()),
                 );
+                // Old HEIF previews may contain a retained PQ thumbnail from an SDR export.
+                let version = if heif_type(&extension) { "v5" } else { "v4" };
                 let key = format!(
                     "{:x}",
                     Sha256::digest(format!(
-                        "v4|{path:?}|{bytes}|{time}|{created}|{sidecar:?}|{selection}|{names:?}|{unique}"
+                        "{version}|{path:?}|{bytes}|{time}|{created}|{sidecar:?}|{selection}|{names:?}|{unique}"
                     ))
                 );
                 Photo {
@@ -440,7 +451,7 @@ impl Store {
         let mut guard = p.scan.lock().unwrap();
         let entry = guard.get_or_insert_with(|| {
             // Retire metadata records without content samples, keeping pixel previews.
-            let file = format!("{:x}.json", Sha256::digest(format!("scan-v5|{}", p.key)));
+            let file = format!("{:x}.json", Sha256::digest(format!("scan-v6|{}", p.key)));
             if let Some(cached) = self
                 .cache
                 .get(&file, 4 * 1024 * 1024)
@@ -485,7 +496,7 @@ impl Store {
         if expected.revision() != edit.revision {
             return Err("原片或旁车版本已改变，请重新选择照片".into());
         }
-        let editing = rating.is_some() || edit.changes.is_some();
+        let editing = rating.is_some() || edit.changes.is_some() || edit.tags.is_some();
         if edit.undo.is_none() && !editing && !expected.has_sidecar {
             return Ok(scan.summary(id));
         }
@@ -498,17 +509,46 @@ impl Store {
                 .back()
                 .filter(|(seq, mode, _)| *seq == undo && *mode == edit.mode)
                 .ok_or("此项已无法撤销，请核对文件")?;
-            let result = metadata::undo(&p.path, xmp, p.unique, expected, restore, *mode)?;
+            let result = match restore {
+                Restore::Quick(record) => {
+                    metadata::undo(&p.path, xmp, p.unique, expected, record, *mode)?
+                }
+                Restore::Tags(backup) => {
+                    self.tags
+                        .apply(
+                            p,
+                            xmp,
+                            expected,
+                            *mode,
+                            metadata::advanced::Operation::Undo(backup),
+                            || self.engines.probe(&p.path, &a.plugins).map(|i| i.xmp),
+                        )?
+                        .0
+                }
+            };
             history.pop_back();
             result
         } else {
-            let result = if let Some(changes) = edit.changes {
-                metadata::update(&p.path, xmp, p.unique, expected, changes, edit.mode)?
+            let (result, restore) = if let Some(tags) = edit.tags {
+                let (record, backup) = self.tags.apply(
+                    p,
+                    xmp,
+                    expected,
+                    edit.mode,
+                    metadata::advanced::Operation::Set(tags),
+                    || self.engines.probe(&p.path, &a.plugins).map(|i| i.xmp),
+                )?;
+                (record, Restore::Tags(backup.expect("new edit")))
             } else {
-                metadata::write(&p.path, xmp, p.unique, expected, rating, edit.mode)?
+                let record = if let Some(changes) = edit.changes {
+                    metadata::update(&p.path, xmp, p.unique, expected, changes, edit.mode)?
+                } else {
+                    metadata::write(&p.path, xmp, p.unique, expected, rating, edit.mode)?
+                };
+                (record, Restore::Quick(Box::new(expected.clone())))
             };
             if editing {
-                history.push_back((edit.sequence, edit.mode, expected.clone()));
+                history.push_back((edit.sequence, edit.mode, restore));
                 if history.len() > 40 {
                     history.pop_front();
                 }
@@ -706,6 +746,7 @@ mod tests {
         assert_eq!(summary.backend, "Explorer");
         assert!(summary.error.is_none() && summary.revision.is_none() && summary.details.is_none());
         let edit = Edit {
+            tags: None,
             mode: metadata::WriteMode::Original,
             revision: String::new(),
             rating: Some(3),
@@ -721,6 +762,53 @@ mod tests {
             ["卷2", "卷10"].map(|s| album.join(s).to_string_lossy().into_owned())
         );
         assert!(!folders_in(None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn advanced_sidecar_delete_undo_and_external_conflict() {
+        let d = tempfile::tempdir().unwrap();
+        let raw = d.path().join("frame.CR3");
+        let xmp = raw.with_extension("xmp");
+        fs::write(&raw, b"synthetic").unwrap();
+        let store = Store::new(d.path().join("app"));
+        let album = store.open(d.path().to_owned(), false, &[], 0).unwrap();
+        let write = |summary: &Summary, sequence, tags, undo| {
+            store.write(
+                &album,
+                album.focus,
+                Edit {
+                    mode: metadata::WriteMode::Sidecar,
+                    revision: summary.revision.clone().unwrap(),
+                    rating: None,
+                    changes: None,
+                    tags,
+                    sequence,
+                    undo,
+                },
+            )
+        };
+        let initial = store.scan(&album, album.focus).unwrap();
+        let title = "XMP-dc:Title".to_string();
+        let set = metadata::advanced::Tags::from([
+            (title.clone(), "合成测试".into()),
+            ("XMP-exif:GPSLatitude".into(), "-21.5".into()),
+            ("XMP-exif:GPSLongitude".into(), "101.25".into()),
+        ]);
+        let first = write(&initial, 1, Some(set), None).unwrap();
+        let original = fs::read(&xmp).unwrap();
+        assert!(String::from_utf8_lossy(&original).contains("合成测试"));
+        let clear = metadata::advanced::Tags::from([(title, String::new())]);
+        let second = write(&first, 2, Some(clear), None).unwrap();
+        let deleted = fs::read_to_string(&xmp).unwrap();
+        assert!(!deleted.contains("合成测试"));
+        assert!(deleted.contains("GPSLatitude") && deleted.contains("GPSLongitude"));
+        let restored = write(&second, 3, None, Some(2)).unwrap();
+        assert_eq!(fs::read(&xmp).unwrap(), original);
+        let outside = deleted;
+        fs::write(&xmp, &outside).unwrap();
+        assert!(write(&restored, 4, None, Some(1)).is_err());
+        assert_eq!(fs::read_to_string(&xmp).unwrap(), outside);
+        assert_eq!(fs::read(&raw).unwrap(), b"synthetic");
     }
 
     #[test]

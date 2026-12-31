@@ -77,7 +77,8 @@ struct Property {
 };
 struct Item {
     uint32_t kind = 0, w = 0, h = 0, rotation = 0;
-    bool xmp = false, hasRotation = false, pq = false, internal = false;
+    bool xmp = false, hasRotation = false, internal = false;
+    Bytes nclx;
     std::vector<Range> parts;
     std::vector<Property> props;
     uint64_t length = 0;
@@ -237,8 +238,8 @@ class Document {
                         it.hasRotation = true;
                         break;
                     case tag("colr"):
-                        require(p.data.size() >= 11 && data.dword() == tag("nclx"));
-                        it.pq = data.word() == 9 && data.word() == 16;
+                        require(it.nclx.empty() && p.data.size() == 11 && data.dword() == tag("nclx"));
+                        it.nclx = data.b;
                         break;
                     case tag("hvcC"):
                     case tag("pixi"):
@@ -339,8 +340,21 @@ public:
     }
     const Item& main() const { return items.at(primaryId); }
     const Item& tile(size_t index) const { return items.at(tiles.at(index)); }
+    Bytes primaryColor() const { return main().nclx.empty() ? tile(0).nclx : main().nclx; }
+    bool pq() const {
+        Reader color{primaryColor()};
+        return !color.b.empty() && color.word() == 9 && color.word() == 16;
+    }
     const Item* preview(uint32_t edge) const {
-        return preview(edge,[](const Item&) { return true; });
+        // Some converted SDR grids retain the camera's original PQ thumbnails.
+        // Compare the complete nclx, including range, before ranking by size.
+        const auto color = primaryColor();
+        if (color.empty()) return nullptr;
+        for (auto id : tiles) {
+            const auto& t = items.at(id);
+            if (!t.nclx.empty() && !std::ranges::equal(t.nclx, color)) return nullptr;
+        }
+        return preview(edge,[&](const Item& t) { return std::ranges::equal(t.nclx, color); });
     }
     template<class Accept>
     const Item* preview(uint32_t edge, Accept accept) const {

@@ -50,7 +50,7 @@ fn can_edit(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn contents(file: &mut File) -> Result<Vec<u8>, String> {
+pub(super) fn contents(file: &mut File) -> Result<Vec<u8>, String> {
     file.rewind().map_err(io)?;
     let n = file.metadata().map_err(io)?.len();
     if n > MAX_FILE {
@@ -345,7 +345,7 @@ pub(super) fn commit<T>(
 
 // For JPEGs without a packet Windows owns serialization.
 // For a JPEG, reject changes to the entropy-coded stream and ICC data.
-fn validate_native(before: &[u8], after: &[u8]) -> Result<(), String> {
+pub(super) fn validate_native(before: &[u8], after: &[u8]) -> Result<(), String> {
     fn jpeg(mut b: &[u8]) -> Result<(Vec<&[u8]>, &[u8]), String> {
         if !b.starts_with(&[0xff, 0xd8]) {
             return Err("JPEG 标头损坏".into());

@@ -2,6 +2,7 @@
 mod assist;
 mod cache;
 mod catalog;
+mod convert;
 mod files;
 mod imaging;
 mod metadata;
@@ -239,6 +240,7 @@ fn main() {
     }
     tauri::Builder::default()
         .manage(assist::Current::default())
+        .manage(convert::Current::default())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             app.manage(Arc::new(Store::new(cache)));
@@ -266,6 +268,12 @@ fn main() {
             inspect,
             exif,
             imaging::metadata_fields,
+            metadata::advanced::tag_values,
+            metadata::advanced::tag_names,
+            convert::prepare_export,
+            convert::cancel_export,
+            convert::export_photo,
+            convert::heif_caps,
             preview,
             assist::canon_preview,
             assist::cancel_canon,
@@ -275,6 +283,11 @@ fn main() {
             configure_cache,
             clear_cache
         ])
-        .run(context)
-        .expect("Failed to start FastHeifViewer");
+        .build(context)
+        .expect("Failed to start FastHeifViewer")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<Arc<Store>>().tags.close();
+            }
+        });
 }

@@ -49,6 +49,7 @@ const samples = {
   unsupported: { model: 'Canon EOS R50', peak: 852 },
   mark3: { model: 'Canon EOS R6m3', peak: 721 },
   nearMatch: { model: 'Canon EOS R5m20' },
+  retained: { model, peak: 721, retainedPQ: true },
   unknown: { model: 'Canon EOS R50 extra' },
   other: { model, make: 'Other' },
 }

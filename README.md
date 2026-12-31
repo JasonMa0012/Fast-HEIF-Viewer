@@ -34,7 +34,17 @@ A Windows photo browser built for culling Canon HDR PQ HIF files. Browse a folde
 
 **Browsing and changing the write target leave photos and sidecars untouched.** The right panel defaults to **Write to original** for supported HEIF and JPEG photos. Choose **Write to XMP** for RAW photos or to keep originals unchanged. Manual edits update only the selected target. To copy ratings and labels from an existing sidecar, choose **Import XMP into original** from the menu.
 
-Back up originals before bulk edits. Switching targets clears the metadata undo history. File transfers and explicit imports cannot be undone in the viewer. See [metadata rules](docs/metadata.md) and the [user guide](docs/使用说明.md) in Chinese.
+Right-click the selection and choose **Edit metadata** to search writable EXIF, IPTC and XMP fields. Only checked fields change. **Import GPS data** accepts either coordinate order, optional offline GCJ-02 conversion, or a CSV/GPX track interpolated at capture time. Review the WGS-84 results before writing. Both tools support HEIF, JPEG and PNG originals or XMP sidecars. **Move to** and **Copy to** include `_Selected` and `_Rejected`.
+
+Back up originals before bulk edits. Switching targets clears the metadata undo history. Ctrl+Z undoes a metadata batch, including GPS. File transfers and **Import XMP into original** are excluded. See [metadata rules](docs/metadata.md) and the [user guide](docs/使用说明.md) in Chinese.
+
+## Convert images
+
+Select photos and use the toolbar, main menu or photo context menu. To convert one folder without its subfolders, use the folder context menu or the main menu. Choose JPEG, PNG or HEIF and adjust bit depth, chroma subsampling, quality and color space as available. SDR supports sRGB and Display P3. HDR uses 10-bit BT.2020 PQ HEIF. HEVC options depend on a local encoder test.
+
+The Canon module defaults to **Match in-camera HDR View Assist colors** and counts eligible photos remaining. Only supported Canon HDR HEIF inputs going to SDR use the optimized per-camera curves and local CPU/GPU speed selection. Save next to the originals or to a chosen folder. Use `{name}`, `{ext}` and `{n}` for the original stem, source extension and sequence number. Duplicates are numbered. Originals and sidecars stay unchanged.
+
+**Keep metadata** is always available and checked by default. JPEG, PNG and HEIF exports carry supported embedded metadata, including GPS when present. Uncheck it before sharing to omit photo metadata. Separate XMP sidecars are never merged. When a converted Canon SDR file still contains HDR previews, the viewer uses the SDR primary image.
 
 ## Updates
 

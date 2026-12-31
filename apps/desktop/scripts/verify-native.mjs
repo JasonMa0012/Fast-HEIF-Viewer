@@ -39,6 +39,11 @@ async function verify(view) {
     files,
   )
   assert.ok(items[0][1] > items[0][2] && items[1][1] < items[1][2], 'WIC must orient both previews')
+  await evaluate('document.querySelector("[data-action=converter]").click()')
+  await until(() => evaluate('!!document.querySelector("[data-action=export]:enabled")'))
+  assert.equal(await evaluate('!!document.querySelector(".export-plugin")'), false)
+  await evaluate('document.querySelector(".dialog-title button").click()')
+  await until(() => evaluate('!document.querySelector("dialog[open]")'))
   const point = await evaluate(`(() => {
     const rect = ${first}.getBoundingClientRect()
     return {x:rect.left+rect.width/2, y:rect.top+rect.height/2}

@@ -258,6 +258,7 @@ struct Conversion {
     assist::Stop stop;
     assist::Plan plan;
     assist::Decoder decoder;
+    bool keepRgb10=false;
 
     void read(const Item& item, OwnedFrame& frame, bool thumbnail=false) {
         require(!stop() && !item.internal);
@@ -283,7 +284,7 @@ struct Conversion {
             if (plan.device && !assist::gpu(curve,optimized,full,samples.data()+i,rgb+i,n)) plan={};
             if (!plan.device)
                 require(assist::cpu(curve,optimized,full,samples.data()+i,rgb+i,n,plan.lanes,stop));
-            for (unsigned j=i;j<i+n;++j) rgb[j]=assist::bgra(rgb[j]);
+            if (!keepRgb10) for (unsigned j=i;j<i+n;++j) rgb[j]=assist::bgra(rgb[j]);
         }
     }
 };
@@ -409,7 +410,7 @@ void highResolutionSdr(const wchar_t* path, const Source& file, const Document& 
         }
     }
 #if defined(__IWICImagingFactory3_INTERFACE_DEFINED__) && defined(__IWICBitmapToneMapper_INTERFACE_DEFINED__)
-    else if (doc.tile(0).pq) {
+    else if (doc.pq()) {
         try {
             if (mapGrid(file, doc, req, out, decodeFrame, edge)) return;
         } catch (const Unsupported&) {
@@ -430,17 +431,18 @@ extern "C" __declspec(dllexport) void fhv_canon_release_v1() {
     canon::assist::releaseGpu();
 }
 
-extern "C" __declspec(dllexport) int32_t fhv_canon_assist_v1(const wchar_t* path,
+static int32_t renderCanon(const wchar_t* path,
         const FhvRequest* req, const FhvCanonOptions* options, FhvCancelled poll,
-        const void* context, FhvImage* out, FhvCanonResult* info) {
+        const void* context, FhvImage* out, FhvCanonResult* info, bool exporting) {
     using namespace canon;
-    if (!path || !req || !options || !out || !info) return E_INVALIDARG;
-    *out={};
+    if (!path || !req || !options || (!exporting && !out) || !info) return E_INVALIDARG;
+    if (out) *out={};
     *info={};
     try {
         const assist::Stop stop{poll,context};
         require(!stop() && !req->hdr && req->edge<=16384 && !req->tile);
-        Source file(path,96*1024);
+        // During a folder scan most files may not be HEIF. Grow only for real headers.
+        Source file(path,out ? 96*1024 : 4096);
         const Document doc=file.parse();
         require(doc.exif.length && doc.exif.length<=1024*1024);
         std::vector<uint8_t> metadata(doc.exif.length);
@@ -448,6 +450,8 @@ extern "C" __declspec(dllexport) int32_t fhv_canon_assist_v1(const wchar_t* path
         const auto identity=assist::Tiff(metadata).identify();
         const auto& curve=assist::choose(identity.type,identity.peak,*options);
         const bool full=assist::primaryRange(doc), optimized=options->optimized!=0;
+        if (exporting) require(uint64_t(doc.main().w)*doc.main().h<=64'000'000);
+        if (!out) return S_OK;
         const Item* preview=nullptr;
         if (req->edge && req->edge<doc.main().edge() && !req->width && !req->height) {
             preview=doc.preview(req->edge,[&](const Item& item) {
@@ -465,7 +469,7 @@ extern "C" __declspec(dllexport) int32_t fhv_canon_assist_v1(const wchar_t* path
         const auto plan=options->lanes ? assist::Plan{options->lanes,0} :
             assist::tune(curve,optimized,full,unit.w*unit.h,stop);
         require(!stop());
-        Conversion pass{file,curve,full,optimized,stop,plan,{}};
+        Conversion pass{file,curve,full,optimized,stop,plan,{},exporting};
         OwnedFrame frame;
         if (preview) {
             OwnedFrame raw;
@@ -491,6 +495,20 @@ extern "C" __declspec(dllexport) int32_t fhv_canon_assist_v1(const wchar_t* path
       catch (...) { return E_FAIL; }
 }
 
+extern "C" __declspec(dllexport) int32_t fhv_canon_assist_v1(const wchar_t* path,
+        const FhvRequest* req, const FhvCanonOptions* options, FhvCancelled poll,
+        const void* context, FhvImage* out, FhvCanonResult* info) {
+    return renderCanon(path,req,options,poll,context,out,info,false);
+}
+
+extern "C" __declspec(dllexport) int32_t fhv_canon_export_v1(const wchar_t* path,
+        FhvCancelled poll, const void* context, FhvImage* out) {
+    const FhvRequest full{};
+    const FhvCanonOptions automatic{0,0,0,1,0};
+    FhvCanonResult info{};
+    return renderCanon(path,&full,&automatic,poll,context,out,&info,true);
+}
+
 extern "C" __declspec(dllexport) uint32_t fhv_version() { return FHV_ABI_VERSION; }
 
 extern "C" __declspec(dllexport) int32_t fhv_probe(const wchar_t* path, FhvInfo* out) {
@@ -506,7 +524,7 @@ extern "C" __declspec(dllexport) int32_t fhv_probe(const wchar_t* path, FhvInfo*
         out->xmp_length = doc.xmp.length;
         out->exif_offset = doc.exif.offset;
         out->exif_length = doc.exif.length;
-        out->pq = doc.tile(0).pq;
+        out->pq = doc.pq();
         return S_OK;
     } catch (...) { return E_FAIL; }
 }
@@ -525,6 +543,9 @@ extern "C" __declspec(dllexport) int32_t fhv_preview(const wchar_t* path, const 
             crop(file, doc, *req, frame, decodeFrame);
         } else if (selected && req->edge <= selected->edge() && req->edge < doc.main().edge()) {
             frame.decode(file, *selected, decodeFrame, req->edge, req->hdr);
+        } else if (!doc.pq() && req->edge && req->edge < doc.main().edge()) {
+            // The SDR primary can be scaled directly without an HDR tone mapper.
+            return decodeFrame(path, nullptr, 0, req, out);
         } else if (!req->hdr) {
             highResolutionSdr(path, file, doc, *req, out, decodeFrame);
             return S_OK;

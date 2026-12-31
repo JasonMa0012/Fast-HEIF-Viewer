@@ -22,6 +22,8 @@ try {
         $env:FHV_TEST_HIF = $sample
         & cargo test --manifest-path $manifest --locked metadata::tests::fixture_ -- --ignored
         if ($LASTEXITCODE) { throw 'Synthetic HEIF packet check failed.' }
+        & cargo test --manifest-path $manifest --locked metadata::advanced::tests::gps_and_camera_on_grid -- --ignored --exact
+        if ($LASTEXITCODE) { throw 'Synthetic HEIF camera and GPS edit failed.' }
     }
     if ($Landscape) {
         $horizontal = Join-Path $dir 'landscape.HIF'

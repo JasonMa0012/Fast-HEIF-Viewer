@@ -249,9 +249,17 @@ fn transaction_rollback_covers_both_files_and_preserves_external_edits() {
 #[test]
 #[ignore = "synthetic HEIF from tests/images.ps1; no system codec required"]
 fn fixture_heif_primary_packet_round_trip() {
-    let bytes = fs::read(std::env::var_os("FHV_TEST_HIF").expect("FHV_TEST_HIF")).unwrap();
+    let path = PathBuf::from(std::env::var_os("FHV_TEST_HIF").expect("FHV_TEST_HIF"));
+    let bytes = fs::read(&path).unwrap();
     let range = container::ranges(&bytes).unwrap().unwrap();
     let data = &bytes[range.clone()];
+    let packets = export_heif(&path).unwrap();
+    assert_eq!(packets.xmp, data);
+    assert!(packets.exif.starts_with(b"\0\0\0\x06Exif\0\0"));
+    assert_eq!(
+        heif_xmp(&path),
+        Some((range.start as u64, range.len() as u64))
+    );
     let packet = Packet::parse(data).unwrap();
     assert_eq!(packet.rating, Some(0));
     let edited = packet.edit(data, Some(4), Some("Purple"), true).unwrap();
@@ -267,6 +275,12 @@ fn fixture_heif_primary_packet_round_trip() {
     let at = bytes.windows(4).rposition(|v| v == b"cdsc").unwrap();
     copy[at..at + 4].copy_from_slice(b"junk");
     assert!(container::ranges(&copy).is_err());
+    // Both metadata items must be isolated from other extents, even on export.
+    let iloc = bytes.windows(4).position(|s| s == b"iloc").unwrap();
+    let exif_offset = iloc + 12 + 27 * 16 + 8;
+    let mut overlap = bytes.clone();
+    overlap[exif_offset..exif_offset + 4].copy_from_slice(&(range.start as u32).to_be_bytes());
+    assert!(container::heif(std::io::Cursor::new(&overlap)).is_none());
 }
 
 // This fixture only discovers the unique factory XMP packet to isolate the

@@ -1,7 +1,11 @@
 //! Safe boundary for untrusted XMP spans at save time. Handles *metadata only*.
 //! Neither a cached plug-in offset nor a string found in compressed data is
 //! sufficient authority to write bytes. Parse and validate the current file.
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::BTreeSet,
+    io::{Cursor, Read, Seek, SeekFrom},
+    ops::Range,
+};
 
 type Bounds = Range<usize>;
 const XML: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
@@ -11,7 +15,8 @@ pub fn ranges(data: &[u8]) -> Result<Option<Bounds>, String> {
     if data.starts_with(&[0xff, 0xd8]) {
         jpeg(data).ok_or_else(|| "无法安全定位 JPEG 元数据，可能含内容凭据或多个 XMP".into())
     } else if data.get(4..8) == Some(b"ftyp") {
-        heif(data)
+        heif(Cursor::new(data))
+            .and_then(|items| items.xmp)
             .map(Some)
             .ok_or_else(|| "HEIF 原图没有可安全写入的独立 XMP，或文件受到保护".into())
     } else {
@@ -84,28 +89,73 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn heif(data: &[u8]) -> Option<Bounds> {
-    let boxes = Reader(data).boxes()?;
+#[derive(Default)]
+pub(super) struct Heif {
+    pub pixels: Vec<Bounds>,
+    pub exif: Option<Bounds>,
+    pub xmp: Option<Bounds>,
+}
+
+// Indexing and export only need the item directory. Skip compressed image
+// data, including when the meta box follows mdat. Reuse this parser on the
+// entire staged copy for the independent pre-write XMP check.
+pub(super) fn heif(mut file: impl Read + Seek) -> Option<Heif> {
+    let length = file.seek(SeekFrom::End(0)).ok()? as usize;
+    let mut pos = 0;
     let mut mdats = Vec::new();
     let mut metadata = None;
-    for (kind, mut r) in boxes {
+    for _ in 0..4096 {
+        if pos == length {
+            break;
+        }
+        file.seek(SeekFrom::Start(pos as u64)).ok()?;
+        let mut header = [0; 8];
+        file.read_exact(&mut header).ok()?;
+        let kind = &header[4..];
+        if pos == 0 && kind != b"ftyp" {
+            return None;
+        }
+        let (size, prefix) = match Reader(&header).num(4)? {
+            0 => (length - pos, 8),
+            1 => {
+                let mut wide = [0; 8];
+                file.read_exact(&mut wide).ok()?;
+                (Reader(&wide).num(8)?, 16)
+            }
+            n => (n, 8),
+        };
+        if size < prefix || size > length - pos {
+            return None;
+        }
+        let body = pos + prefix..pos + size;
+        pos += size;
         match kind {
             b"meta" => {
-                r.version(0)?;
-                if metadata.replace(r.boxes()?).is_some() {
+                if metadata.is_some() || body.len() > 4 * 1024 * 1024 {
+                    return None;
+                }
+                let mut data = vec![0; body.len()];
+                file.read_exact(&mut data).ok()?;
+                metadata = Some(data);
+            }
+            b"mdat" => mdats.push(body),
+            b"uuid" if body.len() >= C2PA.len() => {
+                let mut uuid = [0; 16];
+                file.read_exact(&mut uuid).ok()?;
+                if uuid == C2PA {
                     return None;
                 }
             }
-            b"mdat" => {
-                let offset = r.0.as_ptr() as usize - data.as_ptr() as usize;
-                mdats.push(offset..offset + r.0.len());
-            }
-            b"uuid" if r.0.starts_with(C2PA) => return None,
             b"jumb" | b"moov" => return None,
             _ => {}
         }
     }
-    let meta = metadata?;
+    if pos != length {
+        return None;
+    }
+    let mut directory = Reader(metadata.as_deref()?);
+    directory.version(0)?;
+    let meta = directory.boxes()?;
     let one = |id: &[u8]| {
         let mut found = meta.iter().filter(|(key, _)| *key == id);
         let value = found.next()?.1;
@@ -118,6 +168,7 @@ fn heif(data: &[u8]) -> Option<Bounds> {
     let n = info.version(1)?;
     let count = info.num(2 + 2 * n)?;
     let mut packets = BTreeSet::new();
+    let mut exifs = BTreeSet::new();
     let mut ids = BTreeSet::new();
     for (kind, mut it) in info.boxes()? {
         let ver = it.num(1)?;
@@ -129,7 +180,10 @@ fn heif(data: &[u8]) -> Option<Bounds> {
         if id == 0 || !ids.insert(id) || it.num(2)? != 0 {
             return None;
         }
-        if it.take(4)? == b"mime" {
+        let item_type = it.take(4)?;
+        if item_type == b"Exif" {
+            exifs.insert(id);
+        } else if item_type == b"mime" {
             let mut fields = it.0.split(|&b| b == 0);
             fields.next()?;
             if fields.next()? == b"application/rdf+xml"
@@ -139,24 +193,35 @@ fn heif(data: &[u8]) -> Option<Bounds> {
             }
         }
     }
-    if ids.len() != count || !ids.contains(&main) || packets.contains(&main) {
+    if ids.len() != count
+        || !ids.contains(&main)
+        || packets.contains(&main)
+        || exifs.contains(&main)
+    {
         return None;
     }
-    let mut refs = one(b"iref")?;
-    let size = 2 + 2 * refs.version(1)?;
-    let mut linked = None;
-    for (kind, mut r) in refs.boxes()? {
-        if kind != b"cdsc" {
-            continue;
-        }
-        let src = r.num(size)?;
-        let n = r.num(2)?;
-        if packets.contains(&src) && n == 1 && r.num(size)? == main && linked.replace(src).is_some()
-        {
-            return None;
+    let mut xmp = None;
+    let mut exif = None;
+    // 空白 HEIF 也要核验图像区段，以便安全地首次添加元数据。
+    if !packets.is_empty() || !exifs.is_empty() {
+        let mut refs = one(b"iref")?;
+        let size = 2 + 2 * refs.version(1)?;
+        for (kind, mut r) in refs.boxes()? {
+            if kind != b"cdsc" {
+                continue;
+            }
+            let src = r.num(size)?;
+            let n = r.num(2)?;
+            if n == 1 && r.num(size)? == main {
+                if packets.contains(&src) && xmp.replace(src).is_some() {
+                    return None;
+                }
+                if exifs.contains(&src) && exif.replace(src).is_some() {
+                    return None;
+                }
+            }
         }
     }
-    let target = linked?;
     let mut loc = one(b"iloc")?;
     let version = loc.version(2)?;
     let size = if version == 2 { 4 } else { 2 };
@@ -171,7 +236,7 @@ fn heif(data: &[u8]) -> Option<Bounds> {
         return None;
     }
     let mut regions = Vec::new();
-    let mut result = None;
+    let mut result = Heif::default();
     for _ in 0..count {
         let id = loc.num(size)?;
         let method = if version == 0 { 0 } else { loc.num(2)? };
@@ -180,7 +245,8 @@ fn heif(data: &[u8]) -> Option<Bounds> {
         }
         let origin = loc.num(base)?;
         let n = loc.num(2)?;
-        if n == 0 || n > 256 || (id == target && (n != 1 || method != 0)) {
+        let target = Some(id) == xmp || Some(id) == exif;
+        if n == 0 || n > 256 || (target && (n != 1 || method != 0)) {
             return None;
         }
         for _ in 0..n {
@@ -190,26 +256,33 @@ fn heif(data: &[u8]) -> Option<Bounds> {
             if method == 1 {
                 continue;
             }
-            if from >= to || to > data.len() {
+            if from >= to || to > length {
                 return None;
             }
-            if id == target {
-                result = Some(from..to);
+            if Some(id) == xmp {
+                result.xmp = Some(from..to);
+            } else if Some(id) == exif {
+                result.exif = Some(from..to);
+            }
+            if !target {
+                result.pixels.push(from..to);
             }
             regions.push(from..to);
         }
     }
-    let x = result?;
-    if !mdats.iter().any(|m| m.start <= x.start && x.end <= m.end) || !loc.0.is_empty() {
+    if !loc.0.is_empty() {
         return None;
     }
-    if regions
-        .iter()
-        .filter(|r| r.start < x.end && r.end > x.start)
-        .count()
-        != 1
-    {
-        return None;
+    for x in result.xmp.iter().chain(&result.exif) {
+        if !mdats.iter().any(|m| m.start <= x.start && x.end <= m.end)
+            || regions
+                .iter()
+                .filter(|r| r.start < x.end && r.end > x.start)
+                .count()
+                != 1
+        {
+            return None;
+        }
     }
-    Some(x)
+    Some(result)
 }

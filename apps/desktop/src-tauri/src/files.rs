@@ -62,14 +62,14 @@ fn selected(album: &Album, ids: Vec<usize>) -> Result<Vec<Source>, String> {
         .collect()
 }
 
-fn directory(path: &Path) -> Result<(), String> {
+pub(crate) fn directory(path: &Path) -> Result<(), String> {
     if !path.is_absolute() || !path.is_dir() {
         return Err(format!("无法访问文件夹 {}", path.display()));
     }
     Ok(())
 }
 
-fn file_name(name: &str) -> Result<(), String> {
+pub(crate) fn file_name(name: &str) -> Result<(), String> {
     let base = name
         .split('.')
         .next()

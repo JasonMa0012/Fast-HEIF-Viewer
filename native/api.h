@@ -47,3 +47,7 @@ using FhvCanonRelease = void (*)();
 // uint32_t fhv_version() => FHV_ABI_VERSION
 // int32_t fhv_probe(const wchar_t* path, FhvInfo* out)  (EXIF text optional)
 // int32_t fhv_preview(const wchar_t* path, const FhvRequest*, FhvImage*, FhvDecoder)
+
+// Optional export extension. Null output probes eligibility without decoding.
+// On success the output owns upright RGB10 (R in the low bits), never BGRA8.
+using FhvCanonExport = int32_t (*)(const wchar_t*, FhvCancelled, const void*, FhvImage*);

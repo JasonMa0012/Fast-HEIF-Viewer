@@ -92,6 +92,16 @@ for (const [location, item] of Object.entries(lock.packages)) {
   if (version !== item.version) throw Error('Run npm ci to restore ' + name)
   if (name.startsWith('@types/') || name === 'csstype') continue
   const texts = notices(folder, license)
+  if (name === 'exiftool-vendored.exe') {
+    const runtime = path.join(folder, 'bin', 'exiftool_files')
+    texts.push(
+      read(path.join(runtime, 'readme_windows.txt')),
+      read(path.join(runtime, 'LICENSE')),
+      'ExifTool by Phil Harvey (same terms as Perl). Source and bundled Perl notices including Licenses_Strawberry_Perl.zip are in the unmodified distribution at https://registry.npmjs.org/exiftool-vendored.exe/-/exiftool-vendored.exe-' +
+        version +
+        '.tgz',
+    )
+  }
   // Tauri's npm dialog archive carries an SPDX record. Its same-version
   // Rust package provides the MIT text for the same plugins workspace.
   if (name === '@tauri-apps/plugin-dialog') {
@@ -124,7 +134,7 @@ const header = [
   'https://nsis.sourceforge.io/License',
   supplemental('NSIS-3.11-zlib.txt').trimEnd(),
   '',
-  'HIF Assist for Canon v0.1.3 | Canon preview transform and HEVC decoder',
+  'HIF Assist for Canon v0.1.3 | Canon preview and export transform, HEVC decoder and encoder',
   'https://github.com/JasonMa0012/HIF-Assist-for-Canon/tree/1c382987feda322471528d99527fc64b67d4d369',
   supplemental('HIF-Assist-0.1.3.txt').trimEnd(),
   '',

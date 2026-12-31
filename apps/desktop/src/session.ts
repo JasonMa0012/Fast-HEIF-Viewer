@@ -25,6 +25,7 @@ type Edit = {
   rating: number | null
   sequence: number
   changes?: Changes
+  tags?: Record<string, string>
   before: Changes & { rating: number }
   undo?: Edit
   failed?: boolean
@@ -36,6 +37,7 @@ type Failure = {
   rating: number | null
   reason: string
   revision?: string
+  advanced?: boolean
   undo?: boolean
 }
 type Update = (album: Album) => void
@@ -119,6 +121,7 @@ export class Session {
         name,
         mode: item.mode,
         revision,
+        advanced: !!item.tags,
         undo: !!item.undo,
         rating: item.rating,
         changes: item.changes,
@@ -281,6 +284,11 @@ export class Session {
     }
     this.commit(jobs)
   }
+  editTags(changes: Map<number, Record<string, string>>) {
+    if (!this.ready([...changes.keys()])) return false
+    this.commit([...changes].map(([id, tags]) => ({ ...this.job(id, null), tags })))
+    return true
+  }
   private commit(jobs: Edit[]) {
     if (!jobs.length) return
     this.undoStack.push(jobs)
@@ -348,6 +356,7 @@ export class Session {
       const id = this.album.entries.findIndex((p) => p.name === f.name)
       if (
         id < 0 ||
+        f.advanced ||
         f.undo ||
         f.mode !== this.mode ||
         !f.revision ||
@@ -400,6 +409,7 @@ export class Session {
             revision,
             rating,
             changes: job.undo ? undefined : job.changes,
+            tags: job.tags,
             sequence: job.sequence,
             undo: job.undo?.sequence ?? null,
           },
@@ -419,6 +429,7 @@ export class Session {
           rating,
           changes: job.changes,
           revision,
+          advanced: !!job.tags,
           undo: !!job.undo,
           reason: String(e),
         })

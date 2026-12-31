@@ -16,6 +16,14 @@ fn cpp(dir: &str) -> Vec<PathBuf> {
 }
 
 fn main() {
+    println!("cargo:rerun-if-changed=../scripts/pack-metadata.mjs");
+    println!("cargo:rerun-if-changed=../node_modules/exiftool-vendored.exe/bin");
+    assert!(std::process::Command::new("node")
+        .arg("../scripts/pack-metadata.mjs")
+        .arg(env::var_os("OUT_DIR").unwrap())
+        .status()
+        .expect("pack metadata helper")
+        .success());
     println!("cargo:rerun-if-changed=../../../native/api.h");
     let mut build = cc::Build::new();
     build
@@ -29,9 +37,20 @@ fn main() {
     if !win.is_empty() {
         build.files(win).compile("fhv_win");
     }
-    for lib in ["windowscodecs", "ole32", "uuid", "user32", "dxgi"] {
+    for lib in [
+        "windowscodecs",
+        "ole32",
+        "uuid",
+        "user32",
+        "dxgi",
+        "delayimp",
+        "mfplat",
+        "mfuuid",
+        "oleaut32",
+    ] {
         println!("cargo:rustc-link-lib={lib}");
     }
+    println!("cargo:rustc-link-arg=/DELAYLOAD:mfplat.dll");
     let files = cpp("../../../native/canon");
     if !files.is_empty() {
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());

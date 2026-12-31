@@ -1,0 +1,172 @@
+.dialog:has(.converter) {
+  width: min(660px, 94vw);
+}
+.converter fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.converter fieldset:disabled {
+  opacity: 0.68;
+}
+.export-source,
+.export-example,
+.export-label,
+.export-plugin summary,
+.export-plugin label,
+.export-metadata,
+.export-progress > div:first-of-type,
+.export-quality {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.export-source {
+  color: var(--muted);
+  padding: 2px 0 15px;
+}
+.export-source b,
+.export-plugin b {
+  white-space: nowrap;
+  color: var(--pink);
+  font-weight: 500;
+}
+.export-grid,
+.export-output {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px 15px;
+}
+.export-output {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+}
+.export-grid label,
+.export-output label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  color: var(--muted);
+}
+.converter select,
+.converter input[type='text'],
+.export-quality {
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+  height: 32px;
+}
+.converter input[type='text'] {
+  padding: 2px 8px;
+  background: var(--input);
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+}
+.converter input[type='text']:focus {
+  outline: 1px solid var(--pink);
+}
+.export-quality input {
+  min-width: 0;
+  flex: 1;
+}
+.export-line,
+.export-label {
+  border-top: 1px solid var(--line);
+  margin-top: 15px;
+  padding-top: 14px;
+}
+.export-path {
+  display: flex;
+  gap: 6px;
+  color: var(--pink);
+  margin-top: 6px;
+}
+.export-example {
+  margin: 7px 0 3px;
+  gap: 4px;
+}
+.export-example span {
+  flex: 1;
+  color: var(--muted);
+}
+.export-example button {
+  padding: 3px 6px;
+  font:
+    var(--text-small) Consolas,
+    monospace;
+  color: var(--pink);
+  background: var(--input);
+}
+.export-label {
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+.export-metadata {
+  margin-top: 10px;
+  cursor: pointer;
+}
+.export-plugin {
+  border: 1px solid var(--stroke);
+  border-radius: 7px;
+  padding: 10px 12px;
+  background: var(--nav);
+}
+.export-plugin summary {
+  cursor: pointer;
+  list-style: none;
+}
+.export-plugin summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(-45deg);
+  margin-right: 3px;
+}
+.export-plugin[open] summary::before {
+  transform: rotate(45deg);
+}
+.export-plugin label {
+  margin: 10px 0 3px 15px;
+  cursor: pointer;
+}
+.export-plugin small {
+  display: block;
+  margin-left: 55px;
+}
+.export-progress {
+  scroll-margin-bottom: 55px;
+  margin-top: 12px;
+}
+.export-progress progress {
+  width: 100%;
+  accent-color: var(--pink);
+}
+.export-progress > div:first-of-type {
+  white-space: nowrap;
+}
+.export-progress .truncate {
+  color: var(--muted);
+  user-select: text;
+}
+.export-errors {
+  margin-top: 6px;
+  max-height: 110px;
+  overflow: auto;
+  user-select: text;
+  overflow-wrap: anywhere;
+  color: var(--red);
+}
+.converter .actions {
+  position: sticky;
+  bottom: -18px;
+  padding: 8px 0;
+  background: var(--panel);
+  margin-top: 8px;
+}
+@media (max-width: 540px) {
+  .export-output {
+    grid-template-columns: 1fr;
+  }
+}

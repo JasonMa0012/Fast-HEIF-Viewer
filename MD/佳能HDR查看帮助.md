@@ -4,7 +4,7 @@
 
 ## 来源与目标
 
-本功能只替换 Viewer 的显示帧。数值参考取自 [HIF Assist for Canon v0.1.3](https://github.com/JasonMa0012/HIF-Assist-for-Canon/tree/1c382987feda322471528d99527fc64b67d4d369) 的 MIT 快照。仓库保留 [原许可](../THIRD_PARTY/HIF-Assist-0.1.3.txt) 及 [第三方声明](../THIRD_PARTY_NOTICES.txt)。`canon.js` 来自该快照的 `web/canon.js`。原生数值内核、HEVC 输入和 JS 回归检查分别参考该快照的 `native/pixels.cpp`、`native/decode.cpp` 和 `tests/canon_test.cjs`。构建无需相邻仓库、佳能软件或外部 LUT。
+浏览时只替换 Viewer 的显示帧。[格式转换](格式转换.md) 在用户明确导出时独立调用同一模型。数值参考取自 [HIF Assist for Canon v0.1.3](https://github.com/JasonMa0012/HIF-Assist-for-Canon/tree/1c382987feda322471528d99527fc64b67d4d369) 的 MIT 快照。仓库保留 [原许可](../THIRD_PARTY/HIF-Assist-0.1.3.txt) 及 [第三方声明](../THIRD_PARTY_NOTICES.txt)。`canon.js` 来自该快照的 `web/canon.js`。原生数值内核、HEVC 输入和 JS 回归检查分别参考该快照的 `native/pixels.cpp`、`native/decode.cpp` 和 `tests/canon_test.cjs`。构建无需相邻仓库、佳能软件或外部 LUT。
 
 PQ 与 BT.2020 规定信号含义。曲线和机型归组沿用 HIF Assist 根据 DPP 4.22.10.0 渲染组件分析、拟合与 CES 输出对照建立的软件模型，机型规则有推断成分。已优化模式额外改善暗部。验证目标是与同一软件参考逐值一致。未逐机型验证相机回放，实际屏幕亮度、环境光和设备色彩仍会影响观感。
 
@@ -23,6 +23,8 @@ PQ 与 BT.2020 规定信号含义。曲线和机型归组沿用 HIF Assist 根�
 Viewer 按拍摄机型自动选择是对 HIF Assist 固定参考机型的扩展。固定机型和手动曲线均只覆盖已通过资格检查的照片。浏览不进行文件编码，导出位深、压缩质量、编码器、文件名等选项不参与预览。
 
 ## 输入判定与选曲线
+
+普通预览也以主图为准。有些 SDR 转换文件保留 Canon 标识、原始 EXIF 和两张 PQ 预览。探测优先读取主图的 nclx，无此属性时参考首块。普通预览仅复用颜色描述与主图相符的内嵌图，已转为 SDR 的主图在没有合适预览时直接交给 WIC 缩放。保留相机信息不触发二次转换。下列步骤单独决定是否可以应用查看帮助。
 
 1. [heif.hpp](../native/canon/heif.hpp) 先检查 `heix`、Canon UUID、`CNCVCanonHEIF`、主图 `grid`、关联和媒体范围。相机判断不依赖文件名或扩展名。
 2. [input.hpp](../native/canon/input.hpp) 在主图关联的单段 Exif 中按偏移找到 TIFF，兼容 II 和 MM。只接受厂商 Canon。型号忽略 ASCII 大小写、空格、连字符和开头的 Canon。仅把末尾 `m2`、`m3` 归一为 `Mark II`、`Mark III`，再与机型目录完整匹配。`Canon EOS R5m2` 对应 EOS R5 Mark II，`R5m20` 不匹配。未知机型、缺失或冲突标识都保留原帧。
@@ -55,3 +57,7 @@ Viewer 按拍摄机型自动选择是对 HIF Assist 固定参考机型的扩展�
 全屏始终保留底图。已应用查看帮助时，高清视口直接使用同组参数请求 `canon_preview`，省去同一区域的普通解码和额外的等待时间。底图仍在判断是否应用时先等判断结束。无法生成高清区域时保留原有画面，避免在查看帮助和普通色调间反复切换。
 
 `Picture.tsx` 等普通目标帧就绪，焦点照片停留 180 毫秒、其他可见照片停留 250 毫秒后才进入后台队列。已有内存结果可直接复用。离屏预取和直方图不会订阅转换。`LoadQueue` 一次只允许一个查看帮助任务，前台请求优先。滚动重置计时，切图、裁切或设置变化撤销旧订阅。已开始的请求由 `cancel_canon` 标记，原生端在图块、批次、CPU 分片间检查。系统解码或单次 GPU 调用可能需要先返回。前端仍会丢弃过期结果。
+
+## 导出模块
+
+插件另提供 `fhv_canon_export_v1`，不改 V2 布局。与预览扩展共用 `renderCanon`，传入空输出指针只做资格检查，不解码、不测速。请求完整输出时固定文件机型、文件峰值、已优化和自动测速，按主图方向拼接原尺寸 RGB10，跳过 BGRA8 量化。每像素 32 位，自低到高各 10 位为 R、G、B。Rust 通过 Image 回收 CoTaskMem 缓冲。该数据只供原生导出，不进入预览 IPC。用户切换导出范围或开关只改变本次任务。禁用插件、无导出扩展、非佳能、非 PQ、未知机型及 HDR 目标均不用该曲线。

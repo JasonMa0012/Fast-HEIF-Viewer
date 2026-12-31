@@ -24,6 +24,7 @@ import {
   LoaderCircle,
   MousePointer2,
   Keyboard,
+  FileOutput,
 } from 'lucide-react'
 import {
   all,
@@ -55,9 +56,11 @@ import { Settings, Failures } from './Panels'
 import { UpdateNotice, useUpdates } from './Updates'
 import { Folders } from './Folders'
 import { Inspector } from './Inspector'
+import { Converter, type Selection } from './Converter'
 import { Menus, type Popup } from './Menus'
 import { ConfirmConversion, type Conversion, type RunPlugin } from './runPlugins'
 import { useFileActions } from './FileActions'
+import { TagDialog } from './TagDialog'
 import { Session, read, persist, usePreference, type WriteMode } from './session'
 import { clearFrames, setFrameBudget } from './pixels'
 import { limits, queue, type Limits } from './loading'
@@ -173,6 +176,8 @@ function App() {
   const gridRows = useRef<Row[]>(null)
   const [loupe, setLoupe] = useState(false)
   const [goTo, scrollToFocus] = useState(0)
+  const [tagEdit, setTagEdit] = useState<{ gps: boolean; ids: number[] }>()
+  const [exportSource, setExportSource] = useState<Selection>()
   const [conversion, confirmConversion] = useState<Conversion | null>(null)
   const [launches, setLaunches] = useState(0)
   const [notice, setNotice] = useState('')
@@ -204,6 +209,17 @@ function App() {
       if (album) await navigate(file ?? album.root, plugins, true)
     },
   })
+  const convertLocked = busy || !!pending || files.working || !!launches
+  function convert(dir?: string) {
+    if (convertLocked || files.locked.current || (!dir && !album)) return
+    setExportSource({
+      album: album?.id,
+      ids: dir ? [] : selected,
+      dir,
+      enabled: !!canonId,
+      root: dir ?? album!.root,
+    })
+  }
   const updates = useUpdates(boot, () => {
     if (ref.current?.failures.length) return t('请先处理待确认的元数据写入')
     if (busy || launches || files.working || files.locked.current || ref.current?.pending)
@@ -445,8 +461,9 @@ function App() {
   const onDrop = useRef<(paths: string[], x: number, y: number) => void>(() => {})
   onDrop.current = (paths, x, y) => {
     if (updates.locked()) return
+    if (document.querySelector('dialog[open]')) return
     if (files.handleDrop(paths, x / devicePixelRatio, y / devicePixelRatio)) return
-    if (paths[0] && !document.querySelector('dialog[open]')) void navigate(paths[0])
+    if (paths[0]) void navigate(paths[0])
   }
   useEffect(() => {
     const drop = app.onDragDropEvent((e) => {
@@ -625,6 +642,17 @@ function App() {
           <PanelLeft />
         </button>
         <div className="drag" data-tauri-drag-region />
+        <button
+          className="icon"
+          data-action="converter"
+          title={t('格式转换')}
+          disabled={
+            !album || convertLocked || (selected.length > 0 && !selected.some((i) => photos?.[i]?.image))
+          }
+          onClick={() => convert(selected.length ? undefined : album?.root)}
+        >
+          <FileOutput />
+        </button>
         <UpdateNotice updates={updates} show={() => showSettings(3)} />
         <button className="icon" title={t('设置')} data-action="settings" onClick={() => showSettings(0)}>
           <Settings2 />
@@ -814,12 +842,40 @@ function App() {
           settings={showSettings}
           navigate={navigate}
           pick={pick}
-          view={() => view(true)}
+          editTags={(gps) => {
+            files.locked.current = true
+            setTagEdit({ gps, ids: selected })
+          }}
           reload={() => album && navigate(album.root, plugins, true)}
           undo={() => session?.undo()}
-          rate={rate}
           change={(v) => session?.change(selected, v)}
+          convert={convert}
+          convertLocked={convertLocked}
           importNow={importNow}
+        />
+      )}
+      {tagEdit && session && (
+        <TagDialog
+          {...tagEdit}
+          session={session}
+          mode={writeMode}
+          close={() => {
+            files.locked.current = false
+            setTagEdit(undefined)
+          }}
+        />
+      )}
+      {exportSource && (
+        <Converter
+          source={exportSource}
+          lock={(value) => {
+            files.locked.current = value
+          }}
+          close={(output) => {
+            setExportSource(undefined)
+            if (output && album && pathKey(output) === pathKey(album.root))
+              void navigate(album.root, plugins, true)
+          }}
         />
       )}
       {files.dialog}

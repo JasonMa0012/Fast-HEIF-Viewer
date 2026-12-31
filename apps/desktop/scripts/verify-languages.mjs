@@ -92,6 +92,15 @@ try {
     ]) {
       assert.equal(await e(query(selector + ' .section-caption button span') + '.textContent'), t(text))
     }
+    await click('[data-action=converter]')
+    await wait('!!document.querySelector("[data-export=canon]")')
+    assert.equal(
+      await e('document.querySelector(".export-plugin label").textContent.trim()'),
+      t('还原机内 HDR 查看帮助的颜色'),
+    )
+    assert.equal(await e('document.querySelector("[data-action=export]").textContent'), t('开始转换'))
+    await layout('.dialog,.converter,.export-grid,.export-output,.export-plugin')
+    await close()
     assert.equal(await e(selection), before)
     await layout('.section-caption,.section-caption button,.section-body,.hist-stats,.totals,.wide,footer')
     if (['en', 'ja', 'de'].includes(tag)) await screenshot(tag)

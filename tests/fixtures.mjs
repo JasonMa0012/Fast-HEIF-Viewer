@@ -58,7 +58,7 @@ function exif(serial, camera) {
   const root = [
     ascii(271, camera ? make : 'Synthetic'),
     ascii(272, model ?? 'Canon layout test'),
-    [274, 3, 1, short(1)],
+    [274, 3, 1, short(camera?.orientation ?? 1)],
     ascii(306, date),
     [34665, 4, 1, long(8 + 6 + 5 * 12)],
   ]
@@ -131,8 +131,13 @@ export function hif(serial = 1, portrait = false, camera, packed) {
     ['hvc1', small.data, [8, 1, 2, 137, 131]],
     ['hvc1', large.data, [10, 1, 2, 139, 131]],
     ['Exif', exif(serial, camera), []],
-    ['mime', xmp(0), []],
+    ['mime', xmp(camera?.rating ?? 0, camera?.label), []],
   )
+  // Container routing test only. The stub decoder never decodes these NALs.
+  if (camera?.retainedPQ) {
+    props.push(box('colr', 'nclx', u16(1), u16(13), u16(1), b(128)))
+    for (const [, , links] of items.slice(0, 25)) links[2] = props.length
+  }
   const ftyp = box('ftyp', 'heix', u32(0), 'mif1heix')
   const ref = (type, from, ...ids) => box(type, u16(from), u16(ids.length), ...ids.map(u16))
   function meta(offset) {

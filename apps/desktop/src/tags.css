@@ -1,0 +1,117 @@
+.dialog:has(.tag-editor) {
+  width: min(760px, 94vw);
+}
+.tag-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  min-width: 0;
+}
+.tag-editor :is(input, textarea, select) {
+  font: inherit;
+  min-width: 0;
+  accent-color: var(--pink);
+}
+.tag-editor :is(input:not([type='checkbox']), textarea, select) {
+  background: var(--input);
+  border: 1px solid var(--stroke);
+  color: var(--text);
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+.tag-editor :is(input, textarea, select):focus {
+  outline: 1px solid var(--pink);
+}
+.tag-editor input[type='number'] {
+  width: 6em;
+}
+.tag-editor input[type='search'],
+.tag-bar > span,
+.tag-editor select {
+  flex: 1;
+}
+.tag-editor small {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.tag-bar,
+.tag-editor footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.tag-bar b {
+  font-weight: 500;
+  color: var(--pink);
+}
+.tag-editor footer {
+  justify-content: flex-end;
+}
+.tag-editor .tab[aria-pressed='true'] {
+  color: var(--pink);
+  background: var(--soft);
+}
+.tag-editor [role='alert'] {
+  color: var(--red);
+  overflow-wrap: anywhere;
+}
+.tag-scroll {
+  height: min(47vh, 470px);
+  overflow: auto;
+  border-block: 1px solid var(--stroke);
+  overscroll-behavior: contain;
+}
+.tag-row,
+.geo-preview > div {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--line);
+  grid-template-columns: 37% 1fr auto;
+}
+.tag-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.tag-row label small {
+  display: block;
+}
+.tag-row textarea {
+  resize: vertical;
+  min-height: 2.4em;
+}
+.tag-row[data-checked='true'] {
+  background: var(--soft);
+}
+.tag-row button {
+  font-size: 1.2rem;
+  color: var(--muted);
+}
+.geo-preview {
+  height: min(29vh, 320px);
+  background: var(--input);
+  border-radius: 6px;
+}
+.geo-preview > div {
+  grid-template-columns: 1fr 34% 43%;
+  font-variant-numeric: tabular-nums;
+}
+.geo-preview strong {
+  font-weight: 500;
+  text-align: right;
+}
+@media (max-width: 640px) {
+  .tag-bar {
+    flex-wrap: wrap;
+  }
+  .geo-preview > div {
+    grid-template-columns: 1fr 1fr;
+  }
+  .geo-preview strong {
+    grid-column: 1/-1;
+  }
+}

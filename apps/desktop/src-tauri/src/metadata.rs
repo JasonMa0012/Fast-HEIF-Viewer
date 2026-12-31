@@ -1,5 +1,7 @@
 //! Synchronous per-file operations. The caller schedules these off the UI thread.
 //! Reading has no file-system writes. Only an explicit edit or import calls write.
+#[path = "metadata/advanced.rs"]
+pub mod advanced;
 #[path = "metadata/container.rs"]
 mod container;
 #[path = "metadata/packet.rs"]
@@ -17,13 +19,47 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek, SeekFrom},
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
 const MAX_XMP: u64 = 4 * 1024 * 1024;
 pub type Region = Option<(u64, u64)>;
+
+// Exported HEIFs have no camera-specific UUID. WIC reports capture details,
+// but the editor also needs the actual primary image's XMP byte range.
+pub fn heif_xmp(path: &Path) -> Region {
+    let region = container::heif(BufReader::new(open(path, false).ok()?))?.xmp?;
+    (region.len() as u64 <= MAX_XMP).then_some((region.start as u64, region.len() as u64))
+}
+
+#[derive(Default)]
+pub struct HeifMetadata {
+    pub exif: Vec<u8>,
+    pub xmp: Vec<u8>,
+}
+
+pub fn export_heif(path: &Path) -> Option<HeifMetadata> {
+    let mut file = BufReader::new(open(path, false).ok()?);
+    let items = container::heif(&mut file)?;
+    let mut read = |region: Option<std::ops::Range<usize>>| {
+        let Some(range) = region else {
+            return Some(Vec::new());
+        };
+        if range.len() as u64 > MAX_XMP {
+            return None;
+        }
+        file.seek(SeekFrom::Start(range.start as u64)).ok()?;
+        let mut data = vec![0; range.len()];
+        file.read_exact(&mut data).ok()?;
+        Some(data)
+    };
+    Some(HeifMetadata {
+        exif: read(items.exif)?,
+        xmp: read(items.xmp)?,
+    })
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -564,7 +600,7 @@ fn change_packet(
     }
 }
 
-fn new_sidecar(path: &Path, unique: bool, edit: &Edit<'_>) -> Result<stage::Change, String> {
+fn empty_sidecar(path: &Path, unique: bool) -> Result<(PathBuf, Vec<u8>), String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -580,7 +616,11 @@ fn new_sidecar(path: &Path, unique: bool, edit: &Edit<'_>) -> Result<stage::Chan
         r##"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:SidecarForExtension="{}"/></rdf:RDF></x:xmpmeta>"##,
         quick_xml::escape::escape(ext)
     );
-    let bytes = change_packet(&Xmp::new(empty.into_bytes())?, edit, None, false)?;
+    Ok((destination, empty.into_bytes()))
+}
+fn new_sidecar(path: &Path, unique: bool, edit: &Edit<'_>) -> Result<stage::Change, String> {
+    let (destination, empty) = empty_sidecar(path, unique)?;
+    let bytes = change_packet(&Xmp::new(empty)?, edit, None, false)?;
     stage::Change::create(&destination, bytes)
 }
 

@@ -2,8 +2,7 @@ import { t, caption } from './i18n'
 import { useLayoutEffect, useRef, useState, type ReactNode, type KeyboardEvent } from 'react'
 import {
   ChevronRight,
-  Check,
-  Star,
+  MapPin,
   FolderOpen,
   FolderHeart,
   FolderPlus,
@@ -19,13 +18,13 @@ import {
   RotateCw,
   Settings2,
   Undo2,
-  Tag,
   FilePenLine,
   Files,
   FolderX,
-  Maximize,
+  FolderCheck,
+  FileOutput,
 } from 'lucide-react'
-import { labels, colorNames, pathKey, type Editor, type Album, type Rotation, type Changes } from './model'
+import { pathKey, type Editor, type Album, type Rotation, type Changes } from './model'
 import { base, join } from './Panels'
 import { explorer, runPlugins, type RunPlugin } from './runPlugins'
 import type { useFileActions } from './FileActions'
@@ -43,7 +42,6 @@ type Item = {
   action?: string
   exe?: string
   disabled?: boolean
-  checked?: boolean
   run?: () => void
   items?: Items
 }
@@ -63,12 +61,13 @@ type Props = {
   settings: (tab: number) => void
   navigate: (p: string) => void
   pick: () => void
-  view: () => void
+  editTags: (gps: boolean) => void
   reload: () => void
   undo: () => void
-  rate: (n: number) => void
   change: (v: Rotation | Changes) => void
   importNow: () => void
+  convert: (dir?: string) => void
+  convertLocked: boolean
 }
 
 function entries(p: Props): Items {
@@ -133,11 +132,27 @@ function entries(p: Props): Items {
     disabled: !p.canEmbed,
     run: p.importNow,
   }
+  const selection = {
+    text: t('格式转换…'),
+    icon: <FileOutput />,
+    action: 'convert',
+    disabled: p.convertLocked || !ids.some((i) => album?.entries[i]?.image),
+    run: () => p.convert(),
+  }
+  const directory = {
+    text: t('转换文件夹中的照片…'),
+    icon: <FileOutput />,
+    action: 'convert-folder',
+    disabled: p.convertLocked || !dir,
+    run: () => p.convert(dir),
+  }
   switch (popup.kind) {
     case 'app':
       return [
         { text: t('打开文件夹…'), icon: <FolderOpen />, key: 'Ctrl O', run: p.pick },
         reload,
+        selection,
+        directory,
         null,
         importItem,
         undo,
@@ -149,15 +164,15 @@ function entries(p: Props): Items {
       return [
         { text: t('打开文件夹'), icon: <FolderOpen />, run: () => dir && p.navigate(dir) },
         reveal,
+        directory,
         add,
         null,
         folder,
         paste,
       ]
     case 'background':
-      return [reveal, add, folder, paste, null, reload]
+      return [reveal, directory, add, folder, paste, null, reload]
   }
-  const photo = album?.entries[ids[0]]
   function destinations(action: 'copy' | 'move'): Items {
     return [
       { text: t('选择文件夹…'), icon: <FolderOpen />, run: () => files.destination(action) },
@@ -166,6 +181,17 @@ function entries(p: Props): Items {
         icon: <FolderPlus />,
         run: () => album && files.ask({ kind: 'folder', parent: album.root, action }),
       },
+      ...['_Selected', '_Rejected'].map((name) => ({
+        text: name,
+        icon: name === '_Selected' ? <FolderCheck /> : <FolderX />,
+        disabled: !album || base(album.root).toLowerCase() === name.toLowerCase(),
+        run: () =>
+          album &&
+          files.ask({
+            kind: 'transfer',
+            target: { folder: join(album.root, name), action, create: name },
+          }),
+      })),
       ...(saved.length
         ? [
             null,
@@ -188,8 +214,8 @@ function entries(p: Props): Items {
     reset: t('恢复原方向'),
   }
   return [
-    { text: t('全屏查看'), icon: <Maximize />, key: 'Space', run: p.view, disabled: !photo },
     reveal,
+    selection,
     {
       text: t('旋转与翻转'),
       icon: <RotateCw />,
@@ -201,33 +227,18 @@ function entries(p: Props): Items {
       })),
     },
     {
-      text: t('星级'),
-      icon: <Star />,
-      disabled: !editable,
-      items: [0, 1, 2, 3, 4, 5].map((n) => ({
-        text: n ? '★'.repeat(n) : t('清除星级'),
-        key: String(n),
-        checked: ids.length === 1 && photo?.rating === n,
-        run: () => p.rate(n),
-      })),
-    },
-    {
-      text: t('色标'),
-      icon: <Tag />,
-      disabled: !editable,
-      items: ['', ...Object.keys(labels)].map((label, i) => ({
-        text: caption(colorNames[label] ?? '清除色标'),
-        checked: ids.length === 1 && (photo?.label || '') === label,
-        key: i && i < 5 ? String(i + 5) : '',
-        icon: label ? <i className="label-chip" style={{ background: labels[label] }} /> : undefined,
-        run: () => p.change({ label }),
-      })),
-    },
-    {
-      text: t('编辑标题和说明…'),
+      text: t('编辑元数据…'),
+      action: 'metadata',
       icon: <FilePenLine />,
-      disabled: !editable,
-      run: () => files.ask({ kind: 'caption' }),
+      disabled: !editable || p.convertLocked,
+      run: () => p.editTags(false),
+    },
+    {
+      text: t('导入 GPS 数据…'),
+      action: 'gps',
+      icon: <MapPin />,
+      disabled: !editable || p.convertLocked,
+      run: () => p.editTags(true),
     },
     importItem,
     undo,
@@ -247,17 +258,6 @@ function entries(p: Props): Items {
     { text: t('复制'), key: 'Ctrl C', icon: <Copy />, run: () => files.clipboard(false) },
     { text: t('剪切'), key: 'Ctrl X', icon: <Scissors />, run: () => files.clipboard(true) },
     paste,
-    {
-      text: t('移到 _Rejected'),
-      icon: <FolderX />,
-      disabled: !album || base(album.root).toLowerCase() === '_rejected',
-      run: () =>
-        album &&
-        files.ask({
-          kind: 'transfer',
-          target: { folder: join(album.root, '_Rejected'), action: 'move', create: '_Rejected' },
-        }),
-    },
     { text: t('移到回收站…'), key: 'Del', icon: <Trash2 />, run: () => files.ask({ kind: 'delete' }) },
   ]
 }
@@ -335,7 +335,6 @@ export function Menus(p: Props) {
         >
           <span className="menu-icon">{m.icon}</span>
           <span className="truncate">{m.text}</span>
-          {m.checked && <Check />}
           {m.key && <kbd>{m.key}</kbd>}
           {m.items && <ChevronRight className="sub-arrow" />}
         </button>

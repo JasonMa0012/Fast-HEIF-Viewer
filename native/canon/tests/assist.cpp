@@ -52,13 +52,31 @@ void plugin(bool portable) {
     CHECK(lib);
     const auto convert=reinterpret_cast<FhvCanonPreview>(GetProcAddress(lib,"fhv_canon_assist_v1"));
     const auto release=reinterpret_cast<FhvCanonRelease>(GetProcAddress(lib,"fhv_canon_release_v1"));
-    CHECK(convert && release);
+    const auto exportImage=reinterpret_cast<FhvCanonExport>(GetProcAddress(lib,"fhv_canon_export_v1"));
+    CHECK(convert && release && exportImage);
+    CHECK(!exportImage(L"landscape.hif",nullptr,nullptr,nullptr));
     FhvRequest request{320};
     const FhvCanonOptions automatic{0,0,721,1,0}, single{0,0,721,1,1}, manual{0,2,633,0,2};
     FhvCanonResult info{};
     Output none;
+    auto probe=reinterpret_cast<int32_t(*)(const wchar_t*,FhvInfo*)>(GetProcAddress(lib,"fhv_probe"));
+    auto preview=reinterpret_cast<int32_t(*)(const wchar_t*,const FhvRequest*,FhvImage*,FhvDecoder)>(
+        GetProcAddress(lib,"fhv_preview"));
+    FhvInfo attrs{};
+    CHECK(probe && preview && !probe(L"retained.hif",&attrs));
+    CHECK(!attrs.pq && attrs.exif_length && attrs.xmp_length);
+    for (auto edge:{320u,800u,1620u}) for (auto hdr:{0u,1u}) {
+        FhvRequest req{edge,hdr};
+        auto primary=[](const wchar_t* path,const uint8_t* data,uint32_t,const FhvRequest* r,FhvImage*) -> int32_t {
+            return path && !data && !r->tile && r->edge ? 123 : E_FAIL;
+        };
+        CHECK(preview(L"retained.hif",&req,&none,primary)==123);
+    }
+    std::puts("PASS SDR primary bypasses retained PQ previews for both display modes");
     for (auto file:{L"other.hif",L"unknown.hif",L"nearMatch.hif",L"sdr.hif",L"matrix.hif",L"depth.hif",
-                   L"chroma.hif",L"truncated.hif",L"uuid.hif"}) {
+                   L"chroma.hif",L"truncated.hif",L"uuid.hif",L"retained.hif"}) {
+        CHECK(exportImage(file,nullptr,nullptr,nullptr)!=0);
+        CHECK(exportImage(file,nullptr,nullptr,&none)!=0 && !none.pixels);
         for (auto settings:{automatic,manual}) {
             CHECK(convert(file,&request,&settings,nullptr,nullptr,&none,&info)!=0 && !none.pixels);
         }
@@ -69,6 +87,10 @@ void plugin(bool portable) {
     if (!portable) {
         for (bool vertical:{false,true}) {
             auto file=vertical?L"portrait.hif":L"landscape.hif";
+            Output rgb10;
+            CHECK(!exportImage(file,nullptr,nullptr,&rgb10));
+            CHECK(rgb10.width==(vertical?5464u:8192u) && rgb10.height==(vertical?8192u:5464u));
+            const auto words=reinterpret_cast<const uint32_t*>(rgb10.pixels);
             for (auto size:{320u,800u,1620u,0u}) {
                 auto req=size ? FhvRequest{size} : FhvRequest{0,0,1890,830,500,500};
                 Output a,b;
@@ -79,6 +101,12 @@ void plugin(bool portable) {
                 CHECK(a.width==b.width && a.height==b.height && !a.hdr && !b.hdr);
                 CHECK(size ? (vertical?a.height:a.width)==size : a.width==500 && a.height==500);
                 CHECK(!std::memcmp(a.pixels,b.pixels,a.width*a.height*4));
+                if (!size) {
+                    for (unsigned y=0;y<a.height;++y) for (unsigned x=0;x<a.width;++x) {
+                        auto rgb=words[(y+req.y)*rgb10.width+x+req.x];
+                        CHECK(rgb<(1u<<30) && bgra(rgb)==reinterpret_cast<const uint32_t*>(a.pixels)[y*a.width+x]);
+                    }
+                }
             }
         }
         for (auto file:{L"color422.hif",L"color444.hif"}) {
@@ -113,6 +141,9 @@ void plugin(bool portable) {
         request={0,0,1890,830,500,500};
         CHECK(convert(L"landscape.hif",&request,&single,cancel,nullptr,&none,&info)!=0 && !none.pixels);
         CHECK(polls>=7);
+        polls=0;
+        CHECK(exportImage(L"landscape.hif",cancel,nullptr,&none)!=0 && !none.pixels && polls>=7);
+        std::puts("PASS RGB10 full-size exports vs optimized Type 1 and 3 crops, eligibility and cancellation");
         std::puts("PASS Canon HEVC landscape/portrait, II/MM, peaks, fallback, manual, ROI and mid-flight cancellation");
     }
     release();
