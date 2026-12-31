@@ -83,6 +83,14 @@ try {
     )
     await layout('.dialog,.settings-tabs,.settings-row,.segmented')
     if (tag === 'en') await screenshot('settings')
+    await click('.settings-tabs [data-action=updates]:last-child')
+    assert.equal(await e(query('.settings-tabs .selected') + '.textContent'), t('关于'))
+    assert.equal(await e(query('.project-row > span') + '.textContent'), t('项目地址'))
+    assert.ok(
+      await e(
+        query('.project-license summary') + '.textContent.startsWith(' + JSON.stringify(t('许可')) + ')',
+      ),
+    )
     await close()
     for (const [selector, text] of [
       ['.tree', '文件夹'],
@@ -162,13 +170,6 @@ try {
     await change(tag)
     await layout('.dialog,.settings-tabs,.settings-row,.segmented')
     await click('.settings-tabs [data-action=updates]:last-child')
-    assert.equal(await e(query('.settings-tabs .selected') + '.textContent'), t('关于'))
-    assert.equal(await e(query('.project-row > span') + '.textContent'), t('项目地址'))
-    assert.ok(
-      await e(
-        query('.project-license summary') + '.textContent.startsWith(' + JSON.stringify(t('许可')) + ')',
-      ),
-    )
     await layout('.dialog,.settings-tabs,.settings-row,.project-row button')
     await close()
     await layout('.section-caption,.section-caption button,.section-body,.hist-stats,.totals,.wide,footer')

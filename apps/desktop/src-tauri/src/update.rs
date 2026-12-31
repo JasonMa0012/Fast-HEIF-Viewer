@@ -19,6 +19,8 @@ use windows::{
 
 const SCRIPT: &str = include_str!("update.ps1");
 const PUBLIC: &str = include_str!("update-public.xml");
+// Tauri omits bundle.homepage from the generated runtime configuration.
+const PROJECT_URL: &str = "https://github.com/JasonMa0012/Fast-HEIF-Viewer";
 static PENDING: Mutex<Option<String>> = Mutex::new(None);
 
 // A zero-sized query returns ERROR_INSUFFICIENT_BUFFER for a packaged process.
@@ -126,9 +128,8 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 // Only the built-in project homepage and a native-selected suffix reach the shell.
-fn open_project_page(app: &tauri::AppHandle, suffix: &str) -> Result<(), String> {
-    let homepage = app.config().bundle.homepage.as_deref().ok_or("network")?;
-    let url = HSTRING::from(format!("{homepage}{suffix}"));
+fn open_project_page(suffix: &str) -> Result<(), String> {
+    let url = HSTRING::from(format!("{PROJECT_URL}{suffix}"));
     let result = unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
     if result.0 as isize <= 32 {
         return Err("network".into());
@@ -137,14 +138,14 @@ fn open_project_page(app: &tauri::AppHandle, suffix: &str) -> Result<(), String>
 }
 
 #[tauri::command]
-pub fn open_project(app: tauri::AppHandle) -> Result<(), String> {
-    open_project_page(&app, "")
+pub fn open_project() -> Result<(), String> {
+    open_project_page("")
 }
 
 #[tauri::command]
-pub fn open_releases(app: tauri::AppHandle) -> Result<(), String> {
+pub fn open_releases() -> Result<(), String> {
     direct_updates()?;
-    open_project_page(&app, "/releases")
+    open_project_page("/releases")
 }
 
 #[cfg(test)]
@@ -153,6 +154,14 @@ mod tests {
     use windows::Win32::Foundation::{
         ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS,
     };
+
+    #[test]
+    fn project_link_matches_the_address_shown_in_about() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["bundle"]["homepage"], PROJECT_URL);
+        assert!(SCRIPT.contains(&format!("'{PROJECT_URL}/releases'")));
+    }
 
     #[test]
     fn direct_update_requires_an_explicit_unpacked_process() {
