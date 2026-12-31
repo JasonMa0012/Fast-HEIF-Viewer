@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  captureSummary,
   defaultFields,
   exposureText,
   gpsText,
@@ -12,6 +13,21 @@ import {
 } from './metadataFields.ts'
 
 const groups = (ids = []) => metadataGroups(ids, true, (key) => key)
+
+test('HEIF metadata without a WIC summary presents the same capture time and exposure', () => {
+  const raw = {
+    'EXIF.36867': '2024:01:02 11:00:02',
+    'EXIF.33434': '0.004',
+    'EXIF.33437': '2.8',
+    'EXIF.34855': '100',
+  }
+  const capture = captureSummary(undefined, raw)
+  assert.equal(capture.date, '2024-01-02 11:00:02')
+  assert.equal(exposureText(capture), '1/250 s · f/2.8 · ISO 100')
+  assert.equal(exposureText(captureSummary({ ...capture, iso: '400' }, raw)), '1/250 s · f/2.8 · ISO 400')
+  assert.equal(exposureText(captureSummary(undefined, { 'EXIF.33434': '1.5' })), '1.5 s')
+  assert.equal(exposureText(captureSummary(undefined, { 'EXIF.33434': '—' })), '')
+})
 
 test('metadata choices are unique and available even before opening a file', () => {
   const catalog = groups()

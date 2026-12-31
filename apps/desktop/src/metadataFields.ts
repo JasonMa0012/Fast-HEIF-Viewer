@@ -78,6 +78,32 @@ export function gpsText({ lat, lon }: Coordinates) {
   return lat.toFixed(6) + ', ' + lon.toFixed(6)
 }
 
+// The HEIF extension is optional. If WIC could not build a summary, use the
+// primary image's raw EXIF fields returned by the focused-photo request.
+export function captureSummary(
+  details?: { date: string; exposure: string; aperture: string; iso: string },
+  fields?: Record<string, string>,
+) {
+  const seconds = Number(fields?.['EXIF.33434'])
+  const reciprocal = 1 / seconds
+  const shutter =
+    seconds > 0 && Number.isFinite(seconds)
+      ? seconds <= 0.5 && Math.abs(reciprocal - Math.round(reciprocal)) < 0.02
+        ? '1/' + Math.round(reciprocal) + ' s'
+        : Number(seconds.toPrecision(4)) + ' s'
+      : ''
+  const aperture = Number(fields?.['EXIF.33437'])
+  const iso = Number(fields?.['EXIF.34855'])
+  return {
+    date: details?.date || fields?.['EXIF.36867']?.replace(/^(\d{4}):(\d\d):/, '$1-$2-'),
+    exposure: details?.exposure || shutter,
+    aperture:
+      details?.aperture ||
+      (aperture > 0 && Number.isFinite(aperture) ? 'f/' + Number(aperture.toPrecision(3)) : ''),
+    iso: details?.iso || (iso > 0 && Number.isInteger(iso) ? String(iso) : ''),
+  }
+}
+
 export function exposureText(details?: { exposure: string; aperture: string; iso: string }) {
   if (!details) return ''
   const { exposure, aperture, iso } = details

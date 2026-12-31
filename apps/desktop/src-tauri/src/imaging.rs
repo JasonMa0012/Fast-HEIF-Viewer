@@ -563,6 +563,11 @@ pub async fn metadata_fields(
                     collect_field,
                 );
             }
+            if crate::catalog::heif_type(&crate::catalog::ext(&photo.path))
+                && !fields.keys().any(|k| k.starts_with("/ifd/"))
+            {
+                crate::metadata::exif::heif_fields(&photo.path, &mut fields);
+            }
         }
         let sidecar = if photo.image && sidecar {
             crate::metadata::sidecar_gps(&photo.path, photo.unique)

@@ -581,5 +581,20 @@ mod tests {
             )
             .unwrap();
         unchanged(&before, &after).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sample = dir.path().join("gps.hif");
+        fs::write(&sample, &after).unwrap();
+        let mut fields = Tags::new();
+        super::super::exif::heif_fields(&sample, &mut fields);
+        assert_eq!(fields["GPS.1"], "S");
+        assert_eq!(fields["GPS.3"], "W");
+        assert!(fields["GPS.2"].starts_with("21, 7, "));
+        assert!(fields["GPS.4"].starts_with("101, 7, "));
+        assert!(fields["XMP.exif:GPSLatitude"].ends_with('S'));
+        assert!(fields["XMP.exif:GPSLongitude"].ends_with('W'));
+        assert_eq!(fields["EXIF.33434"], "0.004");
+        assert_eq!(fields["EXIF.33437"], "2.8");
+        assert_eq!(fields["EXIF.34855"], "800");
+        assert!(fields["EXIF.36867"].starts_with("2024:01:02"));
     }
 }

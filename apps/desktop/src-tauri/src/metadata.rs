@@ -4,6 +4,8 @@
 pub mod advanced;
 #[path = "metadata/container.rs"]
 mod container;
+#[path = "metadata/exif.rs"]
+pub mod exif;
 #[path = "metadata/packet.rs"]
 mod packet;
 #[path = "metadata/shell.rs"]

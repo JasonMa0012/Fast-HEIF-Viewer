@@ -18,6 +18,7 @@ import { Dialog, base, join } from './Panels'
 import { read, usePreference } from './session'
 import { queue } from './loading'
 import {
+  captureSummary,
   defaultFields,
   exposureText,
   gpsText,
@@ -391,11 +392,13 @@ function Exif({
     () => metadataGroups([...ids, ...Object.keys(extra ?? {})], locale === 'zh-CN', caption),
     [extra, ids, locale],
   )
+  const capture = captureSummary(d, extra)
   const data: Values = {
     ...extra,
     ...d,
+    ...capture,
     gps: gps && gpsText(gps),
-    settings: exposureText(d),
+    settings: exposureText(capture),
     folder: album?.root,
     format: p && caption(extension(p.name)),
     rating: p?.image ? p.rating?.toString() : undefined,
