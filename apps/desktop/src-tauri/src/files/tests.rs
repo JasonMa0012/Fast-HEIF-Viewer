@@ -7,6 +7,33 @@ use super::{
 };
 use std::{fs, path::Path};
 
+#[test]
+fn map_links_use_wgs84_and_provider_axis_order() {
+    use super::map_url;
+    let link = |service| map_url(service, 34.125, -120.5).unwrap();
+    assert_eq!(
+        link("google"),
+        "https://www.google.com/maps/search/?api=1&query=34.125000%2C-120.500000"
+    );
+    assert!(link("amap").starts_with(
+        "https://uri.amap.com/marker?position=-120.500000,34.125000&coordinate=wgs84&"
+    ));
+    assert!(link("baidu").starts_with(
+        "https://api.map.baidu.com/marker?location=34.125000,-120.500000&coord_type=wgs84&"
+    ));
+    assert_eq!(link("osm"), "https://www.openstreetmap.org/?mlat=34.125000&mlon=-120.500000#map=16/34.125000/-120.500000");
+    assert!(map_url("google", -90.0, 180.0).is_some());
+    assert!(map_url("https://example.org", 0.0, 0.0).is_none());
+    for (lat, lon) in [
+        (90.001, 0.0),
+        (0.0, -181.0),
+        (f64::NAN, 1.0),
+        (0.0, f64::INFINITY),
+    ] {
+        assert!(map_url("amap", lat, lon).is_none());
+    }
+}
+
 fn file(root: &Path, name: &str, bytes: &[u8]) -> Source {
     let path = root.join(name);
     fs::write(&path, bytes).unwrap();

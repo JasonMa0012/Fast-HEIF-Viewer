@@ -22,6 +22,7 @@ A Windows photo browser built for culling Canon HDR PQ HIF files. Browse a folde
 | Area | Features |
 | --- | --- |
 | Browse | Folder tree, favorites, searchable metadata fields grouped by type, embedded Canon previews and pixel-level zoom. XMP sidecars stay out of the grid and filters |
+| EXIF metadata | GPS appears below capture time when available. Click to copy latitude and longitude. Only choosing Google Maps, Amap, Baidu Maps or OpenStreetMap sends coordinates to that service. Exposure appears on one line, e.g. `1/100 s · f/1.8 · ISO 800`. Separate fields remain available. |
 | Canon HDR View Assist | Supported Canon HDR PQ photos appear immediately on SDR displays, then switch to an optimized preview based on the camera and peak code. The Canon V.A badge lights up when the preview uses View Assist. The status bar shows the curve and peak. In **Settings → Image plugins**, toggle each plugin independently or expand Canon to adjust the camera, curve, peak, CPU threads and display scope. Requires the Microsoft HEVC Video Extensions. Other cameras keep their usual previews. |
 | Performance | Concurrency and prefetch depth adapt to load times and scrolling speed. **Settings → Performance & cache** offers manual controls, drive limits, a memory budget and disk cache options. Previews and indexes default to the system temporary folder |
 | Full-screen background | In **Settings → General**, choose Black, Near black (default), Dark gray, Medium gray or Light gray. Each has a matching bottom bar, text and controls independent of the app theme |
@@ -33,6 +34,8 @@ A Windows photo browser built for culling Canon HDR PQ HIF files. Browse a folde
 | Language | Follows Windows preferences across 11 languages. Override in **Settings → General** |
 
 **Browsing and changing the write target leave photos and sidecars untouched.** The right panel defaults to **Write to original** for supported HEIF and JPEG photos. Choose **Write to XMP** for RAW photos or to keep originals unchanged. Manual edits update only the selected target. To copy ratings and labels from an existing sidecar, choose **Import XMP into original** from the menu.
+
+Hover over the active **Canon V.A** badge for an explanation of tone mapping. The SDR preview targets the camera’s HDR View Assist colors. Other apps may display the original differently. Right-click the photo, choose **Convert images…** and export as SDR to keep the default preview colors in a copy. Export uses automatic optimization, so a manually adjusted preview may differ.
 
 Right-click the selection and choose **Edit metadata** to search writable EXIF, IPTC and XMP fields. Only checked fields change. **Import GPS data** accepts either coordinate order, optional offline GCJ-02 conversion, or a CSV/GPX track interpolated at capture time. Review the WGS-84 results before writing. Both tools support HEIF, JPEG and PNG originals or XMP sidecars. **Move to** and **Copy to** include `_Selected` and `_Rejected`.
 

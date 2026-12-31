@@ -49,6 +49,7 @@ import {
 import { Grid, Loupe } from './Viewer'
 import { gridHeightRange, type WheelMode } from './zoom'
 import { AssistStatus, type Applied } from './Picture'
+import { gpsText, type Coordinates } from './metadataFields'
 import { pluginSettings, pluginEnabled, togglePlugin, type PluginSettings } from './plugins'
 import { textScalePreference, textScaleShortcut, uiScalePreference } from './textScale'
 import { canonOptions, canonSettings, defaultCanon } from './canon'
@@ -382,10 +383,20 @@ function App() {
       setLaunches((n) => n - 1)
     }
   }
-  function menu(kind: Popup['kind'], x: number, y: number) {
+  async function maps(gps: Coordinates, e: MouseEvent) {
+    const r = e.currentTarget.getBoundingClientRect()
+    setPopup({ kind: 'maps', gps, x: r.left, y: r.bottom + 4 })
+    try {
+      await navigator.clipboard.writeText(gpsText(gps))
+      announce(t('已复制坐标'))
+    } catch {
+      announce(t('复制坐标失败'))
+    }
+  }
+  function menu(kind: Exclude<Popup['kind'], 'maps'>, x: number, y: number) {
     setPopup({ kind, x, y })
   }
-  function menuAt(kind: Popup['kind'], e: MouseEvent) {
+  function menuAt(kind: Exclude<Popup['kind'], 'maps'>, e: MouseEvent) {
     const r = e.currentTarget.getBoundingClientRect()
     if (popup?.kind === kind) closeMenu()
     else menu(kind, r.left, r.bottom + 5)
@@ -674,6 +685,7 @@ function App() {
             focus={focus}
             photo={photo}
             details={photo?.details}
+            maps={maps}
             saved={saved}
             navigate={navigate}
             refresh={files.refreshTree}
@@ -842,6 +854,9 @@ function App() {
           settings={showSettings}
           navigate={navigate}
           pick={pick}
+          openMap={(provider, gps) => {
+            void invoke('open_map', { provider, ...gps }).catch(() => announce(t('无法打开地图')))
+          }}
           editTags={(gps) => {
             files.locked.current = true
             setTagEdit({ gps, ids: selected })

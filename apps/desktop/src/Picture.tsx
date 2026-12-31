@@ -12,6 +12,7 @@ export type Applied = {
   peak: number
   device: string
   optimized: boolean
+  automatic: boolean
 }
 export type Display = {
   hdr: boolean
@@ -23,10 +24,19 @@ export type Display = {
 export function AssistStatus({ active, recognized }: { active?: Applied; recognized?: boolean }) {
   if (!active && !recognized) return null
   const curve = active ? 'Type ' + active.type + ' · ' + active.peak : ''
-  const title = [
+  const status = [
     t('佳能 HDR 查看帮助'),
     ...(active ? [curve, t(active.optimized ? '已优化' : '准确'), active.device] : [t('未应用')]),
   ].join(' · ')
+  const title = active
+    ? [
+        status,
+        t('通过色调映射将 HDR PQ 转为 SDR 预览，使色彩匹配佳能机内 HDR 查看帮助。'),
+        t('原片未改变，在其他软件中打开时色彩可能不同。'),
+        t('右键照片，选择「格式转换…」并导出为 SDR，即可将预览色彩固定到副本中。'),
+        ...(!active.automatic ? [t('导出使用自动优化，可能与手动预览设置不同。')] : []),
+      ].join('\n')
+    : status
   return (
     <span className="assist-status" data-va={active ? 'active' : 'idle'} title={title} aria-label={title}>
       <span className="va-badge">
@@ -199,6 +209,7 @@ export const Picture = memo(function Picture({
                 peak: result.assist.peak,
                 device: canvas.dataset.device!,
                 optimized: !!assist?.options.optimized,
+                automatic: !!assist?.options.optimized && !assist.options.camera && !assist.options.type,
               }
             : undefined,
         )

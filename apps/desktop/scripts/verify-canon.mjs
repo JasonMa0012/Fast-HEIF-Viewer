@@ -117,6 +117,13 @@ try {
     'window.frames instanceof Function && frames()["03.HIF"]?.assist==="optimized" && frames()["02.HIF"]?.assist && frames()["01.HIF"]?.assist',
   )
   await wait('document.querySelector("footer [data-canon-active]")?.textContent==="Type 3 · 721"')
+  const assistTip = (scope) => e('document.querySelector("' + scope + ' [data-va=active]").title')
+  const tip = await assistTip('footer')
+  assert.match(tip, /Type 3 · 721 · 已优化 · (D3D11|CPU)/)
+  assert.match(tip, /色调映射.*HDR PQ.*SDR.*机内 HDR 查看帮助/)
+  assert.match(tip, /其他软件.*色彩可能不同/)
+  assert.match(tip, /右键照片.*格式转换.*SDR.*固定/)
+  assert.doesNotMatch(tip, /手动预览/)
   const frames = await e('frames()')
   for (const [name, type, peak] of [
     ['01.HIF', 3, 721],
@@ -167,6 +174,7 @@ try {
   )
   assert.ok(await e('unrelated && unrelated===document.querySelector(\'.tile[title="05.HEIC"] canvas\')'))
   await view.screenshot(path.join(out, 'ui-tests', 'canon-settings.png'))
+  assert.match(await assistTip('footer'), /导出使用自动优化.*手动预览/)
   await close()
   await command('Page.reload')
   await wait(
@@ -194,6 +202,8 @@ try {
   await e(header + '.click()')
   await select('screens', 'off')
   await wait('!document.querySelector("canvas[data-assist]")')
+  await wait('document.querySelector("footer [data-va=idle]")?.title.endsWith("未应用")')
+  assert.doesNotMatch(await e('document.querySelector("footer [data-va=idle]").title'), /格式转换/)
   await delay(400)
   assert.equal(await e('document.querySelectorAll("canvas[data-assist]").length'), 0)
   assert.deepEqual(await hashes(), baseline)
@@ -231,6 +241,7 @@ try {
   await key('ArrowRight', 'ArrowRight', 39)
   await wait('document.querySelector(".loupe canvas")?.dataset.peak==="769"')
   await wait('document.querySelector(".loupe [data-canon-active]")?.textContent==="Type 1 · 769"')
+  assert.match(await assistTip('.loupe'), /右键照片.*格式转换.*SDR.*固定/)
   const point = await e(
     '(()=>{const b=document.querySelector(".image-stage").getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()',
   )

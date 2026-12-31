@@ -14,6 +14,7 @@ const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
 const PS: &str = "http://ns.adobe.com/photoshop/1.0/";
 const DC: &str = "http://purl.org/dc/elements/1.1/";
+const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const FHV: &str = "urn:fastheifviewer:1.0/";
 const BIND_XMP: &str = " xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
 
@@ -32,12 +33,15 @@ enum Key {
     Description,
     Transform,
     Extension,
+    Gps(usize),
     Other,
 }
 fn key(namespace: ResolveResult<'_>, local: &str) -> Key {
     match namespace {
         ResolveResult::Bound(ns) if ns.as_ref() == XMP && local == "Rating" => Key::Rating,
         ResolveResult::Bound(ns) if ns.as_ref() == XMP && local == "Label" => Key::Label,
+        ResolveResult::Bound(ns) if ns.as_ref() == EXIF && local == "GPSLatitude" => Key::Gps(0),
+        ResolveResult::Bound(ns) if ns.as_ref() == EXIF && local == "GPSLongitude" => Key::Gps(1),
         ResolveResult::Bound(ns) if ns.as_ref() == DC && local == "title" => Key::Title,
         ResolveResult::Bound(ns) if ns.as_ref() == DC && local == "description" => Key::Description,
         ResolveResult::Bound(ns) if ns.as_ref() == FHV && local == "Transform" => Key::Transform,
@@ -57,6 +61,7 @@ pub(super) struct Packet {
     description: Option<String>,
     transform: Option<u8>,
     pub extension: Option<String>,
+    gps: [Option<Range<usize>>; 2],
     rating_range: Option<Range<usize>>,
     label_range: Option<Range<usize>>,
     title_range: Option<Range<usize>>,
@@ -171,6 +176,17 @@ fn property(k: Key, value: &str) -> String {
 }
 
 impl Packet {
+    pub fn gps(&self, data: &[u8]) -> Option<[String; 2]> {
+        let coordinate = |range: &Option<Range<usize>>| {
+            let bytes = data.get(range.clone()?)?;
+            if bytes.len() > 100 {
+                return None;
+            }
+            scalar(std::str::from_utf8(bytes).ok()?).ok()
+        };
+        Some([coordinate(&self.gps[0])?, coordinate(&self.gps[1])?])
+    }
+
     /// Canon's padding has periodic line breaks. Keep only their positions
     /// so undo can put them back without storing an entire XMP per entry.
     pub fn padding(&self, data: &[u8]) -> Vec<(usize, u8)> {
@@ -263,6 +279,13 @@ impl Packet {
                 self.transform_range.replace(range).is_some()
             }
             Key::Extension => self.extension.replace(scalar(raw)?).is_some(),
+            Key::Gps(axis) => {
+                // Read only. Ambiguous GPS must never prevent unrelated edits.
+                if self.gps[axis].replace(range).is_some() {
+                    self.gps[axis] = Some(0..0);
+                }
+                false
+            }
             Key::Other => false,
         };
         if duplicate {
@@ -288,6 +311,7 @@ impl Packet {
         let mut rdf = None;
         let mut desc = None;
         let mut current = None;
+        let mut gps_element = None;
         loop {
             let start = bom + reader.buffer_position() as usize;
             let event = reader
@@ -296,6 +320,7 @@ impl Packet {
             let end = bom + reader.buffer_position() as usize;
             match event {
                 Event::Start(ref tag) | Event::Empty(ref tag) => {
+                    gps_element = None;
                     if depth == 0 {
                         roots += 1;
                     }
@@ -367,7 +392,11 @@ impl Packet {
                             }
                             continue;
                         }
-                        if !matches!(k, Key::Other) {
+                        if matches!(k, Key::Gps(_)) {
+                            if !empty {
+                                gps_element = Some((k, end));
+                            }
+                        } else if !matches!(k, Key::Other) {
                             if empty {
                                 return Err("空 XMP 字段无法安全修改".into());
                             }
@@ -381,6 +410,9 @@ impl Packet {
                     }
                 }
                 Event::End(_) => {
+                    if let Some((k, from)) = gps_element.take() {
+                        packet.capture(text, k, from..start)?;
+                    }
                     if let Some((k, from)) = current.take() {
                         packet.capture(text, k, from..start)?;
                     }

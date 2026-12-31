@@ -28,13 +28,15 @@ import { pathKey, type Editor, type Album, type Rotation, type Changes } from '.
 import { base, join } from './Panels'
 import { explorer, runPlugins, type RunPlugin } from './runPlugins'
 import type { useFileActions } from './FileActions'
+import type { Coordinates } from './metadataFields'
 
-export type Popup = {
+type MenuPosition = {
   x: number
   y: number
-  kind: 'app' | 'actions' | 'folder' | 'background'
   dir?: string
 }
+export type Popup = MenuPosition &
+  ({ kind: 'app' | 'actions' | 'folder' | 'background' } | { kind: 'maps'; gps: Coordinates })
 type Item = {
   text: string
   icon?: ReactNode
@@ -61,6 +63,7 @@ type Props = {
   settings: (tab: number) => void
   navigate: (p: string) => void
   pick: () => void
+  openMap: (provider: string, gps: Coordinates) => void
   editTags: (gps: boolean) => void
   reload: () => void
   undo: () => void
@@ -72,6 +75,19 @@ type Props = {
 
 function entries(p: Props): Items {
   const { popup, editors, album, ids, saved, files, editable } = p
+  if (popup.kind === 'maps') {
+    return [
+      ['google', t('谷歌地图')],
+      ['amap', t('高德地图')],
+      ['baidu', t('百度地图')],
+      ['osm', 'OpenStreetMap'],
+    ].map(([provider, text]) => ({
+      text,
+      icon: <MapPin />,
+      action: 'map-' + provider,
+      run: () => p.openMap(provider, popup.gps),
+    }))
+  }
   const dir = popup.dir ?? album?.root
   const favorite = dir && saved.some((v) => pathKey(v) === pathKey(dir))
   const reveal = {
@@ -272,11 +288,13 @@ export function Menus(p: Props) {
   const { x, y, kind, dir } = p.popup
   const title =
     dir ??
-    (kind === 'actions'
-      ? p.ids.length > 1
-        ? t('{n} 个文件', { n: p.ids.length })
-        : p.album?.entries[p.ids[0]]?.name
-      : undefined)
+    (kind === 'maps'
+      ? t('在地图中打开')
+      : kind === 'actions'
+        ? p.ids.length > 1
+          ? t('{n} 个文件', { n: p.ids.length })
+          : p.album?.entries[p.ids[0]]?.name
+        : undefined)
   const button = (i: number) => root.current?.querySelector<HTMLButtonElement>('[data-row="' + i + '"]')
   useLayoutEffect(() => {
     const el = root.current!

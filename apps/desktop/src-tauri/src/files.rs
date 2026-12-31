@@ -194,6 +194,27 @@ pub async fn open_folder_in_explorer(path: PathBuf) -> Result<(), String> {
     .await
 }
 
+// Only numeric WGS-84 coordinates cross the IPC boundary. The webview
+// cannot pass arbitrary URLs, file paths or shell arguments.
+fn map_url(provider: &str, lat: f64, lon: f64) -> Option<String> {
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return None;
+    }
+    Some(match provider {
+        "google" => format!("https://www.google.com/maps/search/?api=1&query={lat:.6}%2C{lon:.6}"),
+        "amap" => format!("https://uri.amap.com/marker?position={lon:.6},{lat:.6}&coordinate=wgs84&src=FastHeifViewer"),
+        "baidu" => format!("https://api.map.baidu.com/marker?location={lat:.6},{lon:.6}&coord_type=wgs84&title=GPS&content={lat:.6},{lon:.6}&output=html&src=webapp.JasonMa0012.FastHeifViewer"),
+        "osm" => format!("https://www.openstreetmap.org/?mlat={lat:.6}&mlon={lon:.6}#map=16/{lat:.6}/{lon:.6}"),
+        _ => return None,
+    })
+}
+
+#[tauri::command]
+pub async fn open_map(provider: String, lat: f64, lon: f64) -> Result<(), String> {
+    let url = map_url(&provider, lat, lon).ok_or("map")?;
+    worker(move || shell::open_map(&url)).await
+}
+
 #[tauri::command]
 pub async fn copy_files(
     window: WebviewWindow,

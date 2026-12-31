@@ -302,6 +302,13 @@ fn find_sidecar(
     Ok(matched)
 }
 
+pub fn sidecar_gps(path: &Path, unique: bool) -> Option<[String; 2]> {
+    let xmp = find_sidecar(path, unique, false, &mut Sha256::new())
+        .ok()??
+        .xmp;
+    xmp.packet.gps(&xmp.data)
+}
+
 pub struct FileSidecar {
     pub path: PathBuf,
     pub extension_bound: bool,

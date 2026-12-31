@@ -53,8 +53,11 @@ export function read<T>(key: string, otherwise: T): T {
 export function persist(key: string, value: unknown) {
   localStorage.setItem('fhv.' + key, JSON.stringify(value))
 }
-export function usePreference<T>(key: string, initial: T) {
-  const [value, set] = useState<T>(() => read(key, initial))
+export function usePreference<T>(key: string, initial: T, migrate?: (value: T) => T) {
+  const [value, set] = useState<T>(() => {
+    const saved = read(key, initial)
+    return migrate ? migrate(saved) : saved
+  })
   useEffect(() => {
     persist(key, value)
   }, [value, key])

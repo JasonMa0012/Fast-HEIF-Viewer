@@ -1,3 +1,33 @@
+.exif dl {
+  container-type: inline-size;
+}
+.exif :is([data-field='settings'], [data-field='gps']) {
+  gap: 5px;
+}
+.exif :is([data-field='settings'], [data-field='gps']) dd {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-size: min(var(--text-small), 7cqi);
+  white-space: nowrap;
+}
+.exif :is([data-field='settings'], [data-field='gps']) dt {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.exif .gps-link {
+  padding: 0;
+  border: 0;
+  color: var(--pink);
+  border-radius: 3px;
+}
+.exif .gps-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .exif .metadata-heading {
   max-width: none;
   color: var(--pink);

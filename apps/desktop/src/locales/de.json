@@ -432,5 +432,18 @@
   "高德": "Amap",
   "保留元数据（可能含 GPS）": "Metadaten behalten (ggf. mit GPS)",
   "坐标顺序": "Koordinatenfolge",
-  "输入坐标系": "Quellsystem"
+  "输入坐标系": "Quellsystem",
+  "曝光": "Belichtung",
+  "复制坐标并选择地图": "Koordinaten kopieren und Karte auswählen",
+  "已复制坐标": "Koordinaten kopiert",
+  "复制坐标失败": "Koordinaten konnten nicht kopiert werden",
+  "无法打开地图": "Karte konnte nicht geöffnet werden",
+  "在地图中打开": "In Karte öffnen",
+  "谷歌地图": "Google Maps",
+  "高德地图": "Amap",
+  "百度地图": "Baidu Maps",
+  "通过色调映射将 HDR PQ 转为 SDR 预览，使色彩匹配佳能机内 HDR 查看帮助。": "Tone Mapping erzeugt aus HDR PQ eine SDR-Vorschau, deren Farben der HDR-Anzeigehilfe der Canon-Kamera entsprechen.",
+  "原片未改变，在其他软件中打开时色彩可能不同。": "Das Original bleibt unverändert. In anderen Programmen können die Farben abweichen.",
+  "右键照片，选择「格式转换…」并导出为 SDR，即可将预览色彩固定到副本中。": "Um die Vorschaufarben in einer Kopie zu speichern, klicke mit der rechten Maustaste auf das Foto, wähle „Bilder konvertieren…“ und exportiere es als SDR.",
+  "导出使用自动优化，可能与手动预览设置不同。": "Der Export wird automatisch optimiert. Die Farben können von der manuell angepassten Vorschau abweichen."
 }

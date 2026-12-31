@@ -38,6 +38,52 @@ export function metadataValues(raw: Record<string, string>) {
   return values
 }
 
+// A coordinate always comes from one source. Never pair half an XMP fix
+// with the other half of an EXIF fix.
+function degrees(raw: string, axis: 'NS' | 'EW', ref?: string) {
+  const text = raw.trim().toUpperCase()
+  const direction = ref === undefined ? text.match(/[NSEW]$/)?.[0] : ref.trim().toUpperCase()
+  const value = direction && ref === undefined ? text.slice(0, -1).trim() : text
+  const parts = value.split(/\s*,\s*/)
+  if (ref !== undefined && (parts.length !== 3 || !direction)) return NaN
+  if (!direction && parts.length !== 1) return NaN
+  if (direction && (direction.length !== 1 || !axis.includes(direction))) return NaN
+  if (parts.length > 3 || parts.some((v) => !/^[+-]?\d+(?:\.\d+)?(?:E[+-]?\d+)?$/.test(v))) return NaN
+  const [d, m = 0, s = 0] = parts.map(Number)
+  if (direction && d < 0) return NaN
+  if (parts.length > 1 && !Number.isInteger(d)) return NaN
+  if (m < 0 || m >= 60 || s < 0 || s >= 60) return NaN
+  return (d + m / 60 + s / 3600) * (direction === axis[1] ? -1 : 1)
+}
+
+export type Coordinates = { lat: number; lon: number }
+export function photoGps(fields: Record<string, string>, sidecar?: string[] | null): Coordinates | undefined {
+  function pair(lat: number, lon: number) {
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon }
+  }
+  function xmp(lat?: string, lon?: string) {
+    if (lat && lon) return pair(degrees(lat, 'NS'), degrees(lon, 'EW'))
+  }
+  return (
+    xmp(sidecar?.[0], sidecar?.[1]) ??
+    pair(
+      degrees(fields['GPS.2'] ?? '', 'NS', fields['GPS.1'] ?? ''),
+      degrees(fields['GPS.4'] ?? '', 'EW', fields['GPS.3'] ?? ''),
+    ) ??
+    xmp(fields['XMP.exif:GPSLatitude'], fields['XMP.exif:GPSLongitude'])
+  )
+}
+
+export function gpsText({ lat, lon }: Coordinates) {
+  return lat.toFixed(6) + ', ' + lon.toFixed(6)
+}
+
+export function exposureText(details?: { exposure: string; aperture: string; iso: string }) {
+  if (!details) return ''
+  const { exposure, aperture, iso } = details
+  return [exposure, aperture, iso && 'ISO ' + iso].filter(Boolean).join(' · ')
+}
+
 const common = {
   title: '标题',
   description: '说明',
@@ -45,17 +91,26 @@ const common = {
   lens: '镜头',
   focal: '焦距',
   date: '拍摄时间',
-  exposure: '快门',
-  aperture: '光圈',
-  iso: 'ISO',
+  gps: 'GPS',
+  settings: '曝光',
   size: '尺寸',
   bytes: '大小',
   backend: '解码',
   color: '色彩',
 }
 export const defaultFields = Object.keys(common)
+const separate = { exposure: '快门', aperture: '光圈', iso: 'ISO' }
+const previousDefaults = defaultFields.flatMap((id) =>
+  id === 'gps' ? [] : id === 'settings' ? Object.keys(separate) : [id],
+)
+// Older versions persisted even the untouched defaults on first launch.
+export function upgradeFields(ids: string[]) {
+  return ids.length === previousDefaults.length && ids.every((id, i) => id === previousDefaults[i])
+    ? defaultFields
+    : ids
+}
 const summary = {
-  常用: common,
+  常用: { ...common, ...separate },
   文件属性: { folder: '文件夹', format: '文件格式', created: '创建时间', modified: '修改时间' },
   评分与色标: { rating: '星级', label: '色标' },
 }
@@ -267,7 +322,7 @@ const known = new Set(
 )
 const summaryIds = new Set(Object.values(summary).flatMap((group) => Object.keys(group)))
 export function needsDetails(id: string) {
-  return id === 'created' || id === 'modified' || !summaryIds.has(id)
+  return id === 'gps' || id === 'created' || id === 'modified' || !summaryIds.has(id)
 }
 
 export type MetadataField = { id: string; label: string; name: string }

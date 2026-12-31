@@ -17,7 +17,17 @@ import { ancestors, pathKey, colorNames, extension, type Album, type Photo, type
 import { Dialog, base, join } from './Panels'
 import { read, usePreference } from './session'
 import { queue } from './loading'
-import { defaultFields, metadataGroups, metadataValues, needsDetails } from './metadataFields'
+import {
+  defaultFields,
+  exposureText,
+  gpsText,
+  metadataGroups,
+  metadataValues,
+  needsDetails,
+  photoGps,
+  upgradeFields,
+  type Coordinates,
+} from './metadataFields'
 import './metadataFields.css'
 
 type Props = {
@@ -28,6 +38,7 @@ type Props = {
   saved: string[]
   navigate: (path: string) => void
   menu: (path: string, e: MouseEvent) => void
+  maps: (gps: Coordinates, e: MouseEvent) => void
   refresh: number
 }
 
@@ -63,7 +74,13 @@ export function Section({
 }
 
 type Listing = { paths?: string[]; error?: string }
-function Tree({ album, saved, navigate, menu, refresh }: Omit<Props, 'photo' | 'details' | 'focus'>) {
+function Tree({
+  album,
+  saved,
+  navigate,
+  menu,
+  refresh,
+}: Omit<Props, 'photo' | 'details' | 'focus' | 'maps'>) {
   useLanguage()
   const [expanded, setExpanded] = useState(new Set<string>())
   const [cache, setCache] = useState<Record<string, Listing>>({})
@@ -316,19 +333,27 @@ function FieldPicker({
   )
 }
 
-function Exif({ album, focus, photo: p, details: d }: Pick<Props, 'photo' | 'details' | 'album' | 'focus'>) {
+function Exif({
+  album,
+  focus,
+  photo: p,
+  details: d,
+  maps,
+}: Pick<Props, 'photo' | 'details' | 'album' | 'focus' | 'maps'>) {
   const { locale } = useLanguage()
   const [customize, setCustomize] = useState(false)
   const initial = useMemo(() => {
     const hidden = read<string[]>('hidden-fields', [])
     return defaultFields.filter((id) => !hidden.includes(id))
   }, [])
-  const [ids, setIds] = usePreference<string[]>('metadata-fields', initial)
+  const [ids, setIds] = usePreference<string[]>('metadata-fields', initial, upgradeFields)
   const selected = new Set(ids)
-  const [loaded, setLoaded] = useState<{ key: string; values: Record<string, string> }>()
+  const [loaded, setLoaded] = useState<{ key: string; values: Record<string, string>; gps?: Coordinates }>()
   const albumId = album?.id
   const key =
-    albumId !== undefined && p && (customize || ids.some(needsDetails))
+    albumId !== undefined &&
+    p &&
+    (customize || ids.some((id) => needsDetails(id) && (id !== 'gps' || p.image)))
       ? [albumId, focus, p.revision].join(':')
       : ''
   const loading = !!key && loaded?.key !== key
@@ -338,11 +363,18 @@ function Exif({ album, focus, photo: p, details: d }: Pick<Props, 'photo' | 'det
     const task = {
       priority: 2,
       run: async () => {
-        const result = await invoke<Record<string, string>>('metadata_fields', {
-          album: albumId,
-          id: focus,
-        }).catch(() => ({}))
-        if (active) setLoaded({ key, values: metadataValues(result) })
+        const result = await invoke<{ fields: Record<string, string>; sidecar: string[] | null }>(
+          'metadata_fields',
+          {
+            album: albumId,
+            id: focus,
+            sidecar: !!(p?.hasSidecar ?? p?.sidecar),
+          },
+        ).catch(() => undefined)
+        if (active) {
+          const values = metadataValues(result?.fields ?? {})
+          setLoaded({ key, values, gps: photoGps(values, result?.sidecar) })
+        }
       },
     }
     // Avoid opening intermediate files when quickly stepping through photos.
@@ -352,8 +384,9 @@ function Exif({ album, focus, photo: p, details: d }: Pick<Props, 'photo' | 'det
       clearTimeout(timer)
       queue.cancel(task)
     }
-  }, [albumId, focus, key, loading])
+  }, [albumId, focus, key, loading, p?.sidecar, p?.hasSidecar])
   const extra = loaded?.key === key ? loaded.values : undefined
+  const gps = loaded?.key === key ? loaded.gps : undefined
   const groups = useMemo(
     () => metadataGroups([...ids, ...Object.keys(extra ?? {})], locale === 'zh-CN', caption),
     [extra, ids, locale],
@@ -361,6 +394,8 @@ function Exif({ album, focus, photo: p, details: d }: Pick<Props, 'photo' | 'det
   const data: Values = {
     ...extra,
     ...d,
+    gps: gps && gpsText(gps),
+    settings: exposureText(d),
     folder: album?.root,
     format: p && caption(extension(p.name)),
     rating: p?.image ? p.rating?.toString() : undefined,
@@ -401,9 +436,25 @@ function Exif({ album, focus, photo: p, details: d }: Pick<Props, 'photo' | 'det
                 <dl key={group} aria-label={name}>
                   {group !== '常用' && <dt className="metadata-heading">{name}</dt>}
                   {visible.map(({ id, label, name: tag }) => (
-                    <div key={id}>
+                    <div key={id} data-field={id}>
                       <dt title={tag}>{label}</dt>
-                      <dd title={data[id]}>{data[id]}</dd>
+                      {id === 'gps' && gps ? (
+                        <dd>
+                          <button
+                            className="gps-link"
+                            aria-haspopup="menu"
+                            title={t('复制坐标并选择地图') + ' · WGS-84 · ' + t('纬度，经度')}
+                            onClick={(e) => maps(gps, e)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+                            }}
+                          >
+                            {data[id]}
+                          </button>
+                        </dd>
+                      ) : (
+                        <dd title={data[id]}>{data[id]}</dd>
+                      )}
                     </div>
                   ))}
                 </dl>
@@ -446,7 +497,13 @@ export function Folders(props: Props) {
   return (
     <aside className="folders">
       {tree}
-      <Exif album={props.album} focus={props.focus} photo={props.photo} details={props.details} />
+      <Exif
+        album={props.album}
+        focus={props.focus}
+        photo={props.photo}
+        details={props.details}
+        maps={props.maps}
+      />
     </aside>
   )
 }

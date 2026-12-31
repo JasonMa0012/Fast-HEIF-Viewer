@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { defaultFields, metadataGroups, metadataValues, needsDetails } from './metadataFields.ts'
+import {
+  defaultFields,
+  exposureText,
+  gpsText,
+  metadataGroups,
+  metadataValues,
+  needsDetails,
+  photoGps,
+  upgradeFields,
+} from './metadataFields.ts'
 
 const groups = (ids = []) => metadataGroups(ids, true, (key) => key)
 
@@ -12,12 +21,79 @@ test('metadata choices are unique and available even before opening a file', () 
   assert.equal(catalog.find(({ group }) => group === 'GPS').items.length, 32)
   assert.deepEqual(
     catalog[0].items.map(({ id }) => id),
-    defaultFields,
+    [...defaultFields, 'exposure', 'aperture', 'iso'],
   )
-  assert.equal(defaultFields.length, 13)
-  assert.ok(!defaultFields.some(needsDetails))
+  assert.deepEqual(defaultFields.filter(needsDetails), ['gps'])
   assert.ok(needsDetails('EXIF.42033'))
   assert.ok(needsDetails('modified'))
+})
+
+test('only the previous defaults migrate to GPS and one exposure row', () => {
+  const old = [
+    'title',
+    'description',
+    'camera',
+    'lens',
+    'focal',
+    'date',
+    'exposure',
+    'aperture',
+    'iso',
+    'size',
+    'bytes',
+    'backend',
+    'color',
+  ]
+  assert.deepEqual(upgradeFields(old), [
+    'title',
+    'description',
+    'camera',
+    'lens',
+    'focal',
+    'date',
+    'gps',
+    'settings',
+    'size',
+    'bytes',
+    'backend',
+    'color',
+  ])
+  for (const saved of [[], old.slice(1), [...old, 'GPS.2'], ['date', 'iso'], defaultFields]) {
+    assert.deepEqual(upgradeFields(saved), saved)
+  }
+  assert.equal(
+    exposureText({ exposure: '1/100 s', aperture: 'f/1.8', iso: '800' }),
+    '1/100 s · f/1.8 · ISO 800',
+  )
+  assert.equal(exposureText({ exposure: '', aperture: 'f/4', iso: '200' }), 'f/4 · ISO 200')
+  assert.equal(exposureText({ exposure: '', aperture: '', iso: '' }), '')
+  assert.equal(exposureText(undefined), '')
+})
+
+test('GPS reads DMS with references, XMP and sidecar pairs independently, including zero', () => {
+  const exif = { 'GPS.1': 'S', 'GPS.2': '34, 7, 30', 'GPS.3': 'W', 'GPS.4': '120, 30, 0' }
+  const xmp = { 'XMP.exif:GPSLatitude': '20,15.75N', 'XMP.exif:GPSLongitude': '110,30,0E' }
+  assert.equal(gpsText(photoGps({ ...exif, ...xmp })), '-34.125000, -120.500000')
+  assert.equal(gpsText(photoGps(xmp)), '20.262500, 110.500000')
+  assert.equal(gpsText(photoGps(exif, ['0', '0'])), '0.000000, 0.000000')
+  assert.equal(gpsText(photoGps({}, ['-90', '180'])), '-90.000000, 180.000000')
+  assert.deepEqual(photoGps(exif, ['90,1N', '0']), photoGps(exif))
+  assert.deepEqual(photoGps({ ...exif, 'GPS.1': 'E', ...xmp }), photoGps(xmp))
+  assert.equal(photoGps({ 'GPS.1': 'N', 'GPS.2': '30,0,0', 'XMP.exif:GPSLongitude': '123' }), undefined)
+  for (const bad of ['', '34,', '90,0,0.1', '-1, 0, 0', '0,60,0', '0,0,60', '0,0,—', 'NaN,0,0']) {
+    assert.equal(photoGps({ ...exif, 'GPS.2': bad }), undefined)
+  }
+  for (const pair of [
+    ['', '0'],
+    ['-91', '30'],
+    ['45', '181'],
+    ['30W', '45E'],
+    ['1', '2,3'],
+    ['NaN', '0'],
+    ['14,60N', '1W'],
+  ]) {
+    assert.equal(photoGps({}, pair), undefined)
+  }
 })
 
 test('WIC HEIF and JPEG fields have stable, directory-specific identifiers', () => {

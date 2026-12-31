@@ -525,12 +525,19 @@ unsafe extern "C" fn collect_field(
     }
 }
 
+#[derive(Serialize)]
+pub struct PhotoFields {
+    fields: Fields,
+    sidecar: Option<[String; 2]>,
+}
+
 #[tauri::command]
 pub async fn metadata_fields(
     album: u64,
     id: usize,
+    sidecar: bool,
     store: crate::Shared<'_>,
-) -> Result<Fields, String> {
+) -> Result<PhotoFields, String> {
     let store = store.inner().clone();
     crate::worker(move || {
         let album = store.album(album)?;
@@ -557,7 +564,12 @@ pub async fn metadata_fields(
                 );
             }
         }
-        Ok(fields)
+        let sidecar = if photo.image && sidecar {
+            crate::metadata::sidecar_gps(&photo.path, photo.unique)
+        } else {
+            None
+        };
+        Ok(PhotoFields { fields, sidecar })
     })
     .await
 }

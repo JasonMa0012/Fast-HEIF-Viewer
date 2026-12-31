@@ -25,6 +25,7 @@ npm run test:files
 - `images.ps1 -Portable` 编译原生测试，生成 8 种 EXIF 方向的 JPEG，检查裁切、缩放和 Shell 预览。Canon 插件检查合成横竖 HIF 的 24 块布局、PQ、缩略图、EXIF、XMP 和损坏头。Rust 在内存中定位并改写主图关联的 XMP，拒绝丢失关联的包。对横竖两份样本测试修改机型、ISO、标题、EXIF 和 XMP GPS 后的图块完整性。这一档不解码 HEVC 像素。
 - `test:languages` 使用两张合成 BMP，读取 Windows 语言偏好并切换全部 11 种界面语言。检查设置、侧栏、运行菜单、选区、筛选条件、重载后的偏好和 800 × 600 布局。区域匹配、备选语言与英语回退通过隔离的 WebView 模拟，不修改 Windows 设置。
 - `test:files` 使用 BMP、HIF、文本、未知扩展名和无后缀文件。检查目录恢复与收藏、Shell 图标、直方图、星级、色标和筛选、旋转与撤销、标题与自定义 EXIF、旁车写入和原文件字节、拖放确认、重名策略、重命名、新建子目录、移动和复制到预设目录、删除确认、整批修改标题、手填 GPS、CSV / GPX 插值、逐张读取写入的 EXIF 与 XMP 坐标以及撤销后的字节一致性。调用 Photoshop、Camera Raw、资源管理器的请求在测试中拦截，核对运行菜单、参数和取消行为。
+- `test:files` 同时检查旧默认字段迁移、合并曝光、GPS 行、切图、旁车及复制失败时菜单仍可用。默认拦截坐标复制和地图启动，不会把位置发到外部。仅在可以覆盖系统剪贴板的测试环境设置 `FHV_TEST_CLIPBOARD=1`，使用合成位置核验 Windows 剪贴板。地图链接由 Rust 测试分别检查坐标顺序、范围和 WGS-84 参数。
 - 跨窗口拖放分两段验证。界面测试检查两张选中照片拖到窗口边缘后传给 `drag_files` 的完整选择。Rust 的 `explorer_folder_accepts_dragged_selection` 把真实 OLE 数据交给 Windows 文件夹的 IDropTarget 并核对内容。两段测试未覆盖跨窗口连续鼠标手势。CF_HDROP 测试不替换桌面剪贴板。
 
 [桌面驱动](../apps/desktop/scripts/cdp.mjs) 使用独立的临时相册、应用缓存、WebView2 配置和本地调试端口。截图位于 `out/ui-tests`。脚本在本地尝试把专用临时目录送入回收站，失败时保留并报告路径。GitHub 托管运行器由平台回收临时卷。

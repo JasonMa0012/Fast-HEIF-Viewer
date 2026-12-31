@@ -116,6 +116,16 @@ pub(super) fn open_folder(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub(super) fn open_map(url: &str) -> Result<(), String> {
+    let _ole = Ole::enter()?;
+    let url = windows::core::HSTRING::from(url);
+    let result = unsafe { ShellExecuteW(None, w!("open"), &url, None, None, SW_SHOWNORMAL) };
+    if result.0 as isize <= 32 {
+        return Err("map".into());
+    }
+    Ok(())
+}
+
 fn data_object(root: &Path, sources: &[Source]) -> WinResult<IDataObject> {
     with_selection(root, sources, |folder, children| unsafe {
         SHCreateDataObject(Some(folder), Some(children), None)

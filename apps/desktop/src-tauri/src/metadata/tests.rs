@@ -3,6 +3,28 @@ use super::*;
 use std::fs;
 use tempfile::tempdir;
 
+#[test]
+fn gps_reads_owned_sidecar_elements_and_attributes_without_editing() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("photo.CR3");
+    let side = path.with_extension("xmp");
+    let gps = rdf(
+        r#"xmlns:g="http://ns.adobe.com/exif/1.0/" g:GPSLatitude="10,15S"><g:GPSLongitude>170,30.0E</g:GPSLongitude></r:Description>"#,
+    );
+    fs::write(&side, &gps).unwrap();
+    assert_eq!(
+        sidecar_gps(&path, true),
+        Some(["10,15S".into(), "170,30.0E".into()])
+    );
+    assert!(sidecar_gps(&path, false).is_none());
+    assert_eq!(fs::read_to_string(&side).unwrap(), gps);
+    let bound = gps.replace("xmlns:g", r#"p:SidecarForExtension="HIF" xmlns:g"#);
+    fs::write(&side, bound).unwrap();
+    assert!(sidecar_gps(&path, true).is_none());
+    fs::write(&side, gps.replace("GPSLongitude", "Other")).unwrap();
+    assert!(sidecar_gps(&path, true).is_none());
+}
+
 fn rdf(content: &str) -> String {
     format!(
         r##"<r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:z="http://ns.adobe.com/xap/1.0/" xmlns:p="http://ns.adobe.com/photoshop/1.0/"><r:Description {content}</r:RDF>"##

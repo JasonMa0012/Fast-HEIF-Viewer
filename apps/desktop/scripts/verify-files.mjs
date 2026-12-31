@@ -102,6 +102,9 @@ try {
   }
   await wait('!!document.querySelector(".welcome")')
   await e('localStorage.setItem("fhv.last-path",JSON.stringify(' + JSON.stringify(album) + '))')
+  await e(
+    'localStorage.setItem("fhv.metadata-fields", JSON.stringify(["title","description","camera","lens","focal","date","exposure","aperture","iso","size","bytes","backend","color"]))',
+  )
   await command('Page.reload')
   await wait('!!' + el(picture) + '&&' + ready + '&&document.querySelectorAll(".chart polyline").length===3')
   await wait('!!document.querySelector(".tree .nav-item.active")')
@@ -158,8 +161,13 @@ try {
   await e(`(()=>{
     const old=window.fetch
     window.runRequests=[]
+    window.mapRequests=[]
     window.fetch=async (url,options)=>{
       const cmd=String(url).split('/').pop()
+      if(cmd==='open_map'){
+        window.mapRequests.push(JSON.parse(options.body))
+        return Response.json(true,{headers:{'Tauri-Response':'ok'}})
+      }
       if(!['open_photoshop','open_camera_raw','reveal_files','open_folder_in_explorer'].includes(cmd))return old(url,options)
       const { ids, path, convertHif } = JSON.parse(options.body)
       window.runRequests.push([cmd, ids ?? path, convertHif ?? null])
@@ -294,7 +302,61 @@ try {
   await click('.tag-editor .primary')
   await settled()
   for (const n of ['02.HIF', '02b.HIF']) await checkGps(n, 34.125, -120.5)
+  const gps = '.exif [data-field=date] + [data-field=gps] .gps-link'
+  await wait(el(gps) + '?.textContent==="34.125000, -120.500000"')
+  const exposure = '.exif [data-field=gps] + [data-field=settings] dd'
+  assert.equal(await e(el(exposure) + '.textContent'), '1/250 s · f/2.8 · ISO 100')
+  assert.equal(
+    await e(
+      '!!document.querySelector(".exif :is([data-field=exposure],[data-field=iso],[data-field=aperture])")',
+    ),
+    false,
+  )
+  assert.ok(
+    await e(
+      'getComputedStyle(' +
+        el(exposure) +
+        ').whiteSpace==="nowrap" && ' +
+        el(exposure) +
+        '.parentElement.scrollWidth<=' +
+        el(exposure) +
+        '.parentElement.clientWidth',
+    ),
+  )
+  // Keep the desktop clipboard intact unless this is an explicit integration run.
+  if (process.env.FHV_TEST_CLIPBOARD !== '1') {
+    await e('navigator.clipboard.writeText=async text=>{window.copiedGps=text};true')
+  }
+  await click(gps)
+  await wait('document.querySelector(".toast")?.textContent==="已复制坐标"')
+  if (process.env.FHV_TEST_CLIPBOARD === '1') {
+    execFileSync(
+      'pwsh',
+      ['-NoProfile', '-Command', 'if ((Get-Clipboard -Raw) -cne "34.125000, -120.500000") {exit 1}'],
+      { windowsHide: true },
+    )
+  } else assert.equal(await e('window.copiedGps'), '34.125000, -120.500000')
+  assert.deepEqual(await e('window.mapRequests'), [])
+  await shot('gps-menu')
+  await key('Escape', 27)
+  await wait('!document.querySelector(".popup")')
+  for (const provider of ['google', 'amap', 'baidu', 'osm']) {
+    await click(gps)
+    await click('.popup [data-action=map-' + provider + ']')
+    await wait('window.mapRequests.at(-1)?.provider===' + JSON.stringify(provider))
+    assert.deepEqual(await e('window.mapRequests.at(-1)'), { provider, lat: 34.125, lon: -120.5 })
+  }
+  assert.equal(await e('window.mapRequests.length'), 4)
+  await e('navigator.clipboard.writeText=async()=>{throw Error("denied")};true')
+  await click(gps)
+  await wait('document.querySelector(".toast")?.textContent==="复制坐标失败"')
+  assert.ok(await e('!!document.querySelector(".popup [data-action=map-amap]")'))
+  await key('Escape', 27)
+  await wait('!document.querySelector(".popup")')
+  await e('delete navigator.clipboard.writeText')
   await undoBoth()
+  await wait('!document.querySelector(".gps-link")')
+  console.log('PASS migrated EXIF layout, GPS clipboard, map dispatch, exact undo')
   for (const [suffix, content] of [
     ['csv', 'time,longitude,latitude\n2024-01-02T11:00:01Z,120,30\n2024-01-02T11:00:05Z,124,34'],
     [
@@ -330,6 +392,21 @@ try {
   await click(picture)
   await click('[data-write=sidecar]')
   await wait('document.querySelector("[data-write=sidecar]").ariaPressed==="true"')
+  await click(picture, 'right')
+  await click('.popup [data-action=gps]')
+  await click('[data-gps=pair]')
+  await command('Input.insertText', { text: '-12.125, 123.25' })
+  await wait('document.querySelectorAll(".geo-preview strong").length===1')
+  await click('.tag-editor .primary')
+  await settled()
+  await wait('document.querySelector(".gps-link")?.textContent==="-12.125000, 123.250000"')
+  await click(hif)
+  await wait('!document.querySelector(".gps-link")')
+  await click(picture)
+  await wait('!!document.querySelector(".gps-link")')
+  await key('KeyZ', 90, true)
+  await settled()
+  await wait('!document.querySelector(".gps-link")')
   if (haveRaw) {
     await click(tile('03.CR3'))
     await wait('document.querySelector(".exif").innerText.includes("尺寸")')

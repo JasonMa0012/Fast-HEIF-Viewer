@@ -686,6 +686,7 @@ select {
 }
 .assist-status[data-va='active'] {
   color: var(--green);
+  cursor: help;
 }
 .mode {
   color: var(--pink);
