@@ -89,7 +89,7 @@ export function windowProbe(view, script, env = {}) {
   }).trim()
 }
 
-export async function launch(exe, args = [], extraEnv = {}) {
+export async function launch(exe, args = [], extraEnv = {}, extraBrowserArgs = []) {
   if (!path.isAbsolute(exe)) throw new Error('The test executable must have an absolute path')
   const port = await unusedPort()
   const endpoint = `http://127.0.0.1:${port}/json/list`
@@ -102,14 +102,14 @@ export async function launch(exe, args = [], extraEnv = {}) {
   const browserArgs = [
     '--remote-debugging-port=' + port,
     '--remote-debugging-address=127.0.0.1',
+    ...extraBrowserArgs,
+    ...(hosted ? ['--disable-gpu'] : []),
     ...(isolated || hosted
-      ? [
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-background-timer-throttling',
-        ]
+      ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding']
       : []),
-    ...(hosted ? ['--disable-gpu', '--enable-logging', '--log-file="' + browserLog + '"'] : []),
+    // Keep local desktop switches out of the hosted WebView2 registry policy.
+    ...(isolated ? ['--disable-background-timer-throttling'] : []),
+    ...(hosted ? ['--enable-logging', '--log-file="' + browserLog + '"'] : []),
   ]
   let lastProbe = 'waiting for WebView2'
   const pending = new Map()

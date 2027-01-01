@@ -16,11 +16,14 @@ try {
   await writeFile(path.join(album, '01-black.bmp'), bitmap().fill(8, 54))
   await writeFile(path.join(album, '02-white.bmp'), bitmap().fill(246, 54))
   await writeFile(path.join(album, '03-color.bmp'), bitmap())
-  view = await launch(path.join(out, 'FastHeifViewer', 'FastHeifViewer.exe'), [album], {
-    FHV_DATA_DIR: '',
-    TEMP: root,
-    TMP: root,
-  })
+  // Start at native 1:1. Emulation alone can still blend the one-pixel
+  // selection keyline at fractional Windows scaling. Test zoom separately below.
+  view = await launch(
+    path.join(out, 'FastHeifViewer', 'FastHeifViewer.exe'),
+    [album],
+    { FHV_DATA_DIR: '', TEMP: root, TMP: root },
+    ['--force-device-scale-factor=1'],
+  )
   await useChineseControls(view)
   const { command, evaluate: e, until } = view
   const wait = (expr) =>
