@@ -272,6 +272,7 @@ fn main() {
             imaging::metadata_fields,
             metadata::advanced::tag_values,
             metadata::advanced::tag_names,
+            metadata::advanced::release_metadata_workers,
             convert::prepare_export,
             convert::cancel_export,
             convert::export_photo,

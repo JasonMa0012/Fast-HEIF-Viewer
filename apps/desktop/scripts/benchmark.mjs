@@ -314,9 +314,8 @@ async function main() {
   try {
     const app = path.join(root, 'package')
     await cp(source, app, { recursive: true, errorOnExist: true, force: false })
-    const start = Date.now()
     viewer = await launch(path.join(app, 'FastHeifViewer.exe'), [album])
-    const result = await measure(viewer, album, start)
+    const result = await measure(viewer, album, viewer.launchedAt)
     await viewer.close()
     assert.ok((await snapshot(album)) === before, 'Album file names, sizes or modification times changed')
     console.log(

@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "fast-heif-viewer"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "cc",
  "flate2",

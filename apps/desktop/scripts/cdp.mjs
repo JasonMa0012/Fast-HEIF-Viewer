@@ -1,4 +1,5 @@
 import { spawn, execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -65,6 +66,29 @@ function timed(promise, timeoutMs, label) {
   return Promise.race([promise, deadline]).finally(() => clearTimeout(timer))
 }
 
+// Native window checks must enumerate the same desktop as the tested copy.
+export function windowProbe(view, script, env = {}) {
+  const code = `
+    $ErrorActionPreference='Stop'
+    Add-Type -Path $env:FHV_WINDOW_SOURCE
+    $desktop = [TestWindow]::new($env:FHV_TEST_DESKTOP)
+    try {
+      ${script}
+    } finally { $desktop.Dispose() }
+  `
+  return execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', code], {
+    windowsHide: true,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      ...env,
+      FHV_WINDOW_SOURCE: fileURLToPath(new URL('./TestWindow.cs', import.meta.url)),
+      FHV_TEST_DESKTOP: view.desktop ?? '',
+      FHV_TEST_PID: String(view.pid),
+    },
+  }).trim()
+}
+
 export async function launch(exe, args = [], extraEnv = {}) {
   if (!path.isAbsolute(exe)) throw new Error('The test executable must have an absolute path')
   const port = await unusedPort()
@@ -73,19 +97,19 @@ export async function launch(exe, args = [], extraEnv = {}) {
   const root = await mkdtemp(path.join(temp, 'fhv-ui-'))
   const hosted = process.env.GITHUB_ACTIONS === 'true'
   const elevatedVM = hosted && process.env.FHV_HOSTED_WEBVIEW2 === 'github-hosted'
+  const isolated = process.platform === 'win32' && !elevatedVM && process.env.FHV_TEST_VISIBLE !== '1'
   const browserLog = path.join(root, 'webview.log')
   const browserArgs = [
     '--remote-debugging-port=' + port,
     '--remote-debugging-address=127.0.0.1',
-    ...(hosted
+    ...(isolated || hosted
       ? [
-          '--disable-gpu',
           '--disable-backgrounding-occluded-windows',
           '--disable-renderer-backgrounding',
-          '--enable-logging',
-          '--log-file="' + browserLog + '"',
+          '--disable-background-timer-throttling',
         ]
       : []),
+    ...(hosted ? ['--disable-gpu', '--enable-logging', '--log-file="' + browserLog + '"'] : []),
   ]
   let lastProbe = 'waiting for WebView2'
   const pending = new Map()
@@ -147,7 +171,8 @@ export async function launch(exe, args = [], extraEnv = {}) {
     fail(new Error('Test session closed'))
     socket?.close()
     if (app?.pid && app.exitCode === null && app.signalCode === null) {
-      app.kill() // only the specific child handle created below
+      if (isolated) app.stdin.end()
+      else app.kill() // only the specific child handle created below
       await timed(stopped, 5_000, 'Viewer shutdown')
     }
     if (elevatedVM) hostedWebView(root, browserArgs, true)
@@ -163,7 +188,16 @@ export async function launch(exe, args = [], extraEnv = {}) {
 
   try {
     if (elevatedVM) hostedWebView(root, browserArgs)
-    app = spawn(exe, args, {
+    const launcher = path.join(root, 'TestDesktop.exe')
+    if (isolated) {
+      execFileSync(
+        path.join(process.env.WINDIR, 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'),
+        ['/nologo', '/out:' + launcher, fileURLToPath(new URL('./TestDesktop.cs', import.meta.url))],
+        { windowsHide: true },
+      )
+    }
+    const launchedAt = Date.now()
+    app = spawn(isolated ? launcher : exe, isolated ? [exe, ...args] : args, {
       cwd: path.dirname(exe),
       env: {
         ...process.env,
@@ -173,7 +207,10 @@ export async function launch(exe, args = [], extraEnv = {}) {
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: elevatedVM ? undefined : browserArgs.join(' '),
       },
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      // Keep the launcher out of Node's kill-on-exit job so it can handle EOF
+      // and stop the viewer even if the runner exits without calling close().
+      detached: isolated,
+      stdio: [isolated ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     })
     for (const stream of [app.stdout, app.stderr]) {
       stream.setEncoding('utf8').on('data', (chunk) => {
@@ -234,7 +271,19 @@ export async function launch(exe, args = [], extraEnv = {}) {
     await command('Page.enable')
     await command('Runtime.enable')
     await until(() => evaluate('document.readyState === "complete"'))
-    return { evaluate, command, until, screenshot, close, stopped, pid: app.pid }
+    const identity = isolated ? /^(\d+) (FHV-Test-[a-f0-9]{32}) (\d+)/m.exec(output) : null
+    if (isolated && !identity) throw Error('Missing test desktop identity')
+    return {
+      evaluate,
+      command,
+      until,
+      screenshot,
+      close,
+      stopped,
+      pid: identity ? +identity[1] : app.pid,
+      desktop: identity?.[2],
+      launchedAt: identity ? +identity[3] : launchedAt,
+    }
   } catch (error) {
     if (hosted) {
       console.error('WebView2 launch diagnostics:', lastProbe)

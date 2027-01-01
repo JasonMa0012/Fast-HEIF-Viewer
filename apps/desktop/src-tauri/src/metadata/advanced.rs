@@ -4,14 +4,15 @@ use crate::{catalog, worker, Shared};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Cursor, Write},
+    io::{BufRead, Cursor, Write},
     os::windows::process::CommandExt,
-    process::{Command, Stdio},
-    sync::{LazyLock, Mutex},
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::{Arc, LazyLock, Mutex},
 };
 use tempfile::TempDir;
 
 pub type Tags = BTreeMap<String, String>;
+const FILE_OPTIONS: [&str; 4] = ["-charset", "filename=UTF8", "-api", "WindowsWideFile=1"];
 static NAMES: LazyLock<Tags> = LazyLock::new(|| {
     serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/tags.json"))).unwrap()
 });
@@ -22,7 +23,104 @@ pub fn tag_names() -> &'static Tags {
 }
 
 #[derive(Default)]
-pub struct Tool(Mutex<Option<TempDir>>);
+pub struct Tool(Mutex<Option<Arc<Runtime>>>);
+
+// 工作进程先于运行库释放。每次调用独占一个进程，文件操作期间不持有池锁。
+struct Runtime {
+    idle: Mutex<Vec<Writer>>,
+    dir: TempDir,
+}
+
+struct Writer {
+    child: Child,
+    output: BufReader<ChildStdout>,
+    errors: File,
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        if let Some(mut input) = self.child.stdin.take() {
+            let _ = input.write_all(b"-stay_open\nFalse\n");
+        }
+        let _ = self.child.wait();
+    }
+}
+
+impl Writer {
+    fn start(mut command: Command) -> Result<Self, String> {
+        // 错误流可能很长，独立临时文件避免两个管道互相阻塞。
+        let errors = tempfile::tempfile().map_err(io)?;
+        let mut child = command
+            .args(["-stay_open", "True", "-@", "-"])
+            .stderr(errors.try_clone().map_err(io)?)
+            .spawn()
+            .map_err(io)?;
+        Ok(Self {
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child,
+            errors,
+        })
+    }
+
+    // 写入和回读各自核对退出状态。-q 下仍需编号才能收到 ready。
+    fn execute(&mut self, args: &[String]) -> Result<Vec<u8>, String> {
+        let input = FILE_OPTIONS.join("\n")
+            + "\n"
+            + &args.join("\n")
+            + "\n-echo3\n{status${status}}\n-execute1\n";
+        self.child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .map_err(io)?;
+        let mut data = Vec::new();
+        loop {
+            let start = data.len();
+            if self.output.read_until(b'\n', &mut data).map_err(io)? == 0 {
+                return Err("无法读取原元数据，未写入".into());
+            }
+            if data[start..].trim_ascii_end() == b"{ready1}" {
+                data.truncate(start);
+                break;
+            }
+        }
+        let mut errors = Vec::new();
+        self.errors.rewind().map_err(io)?;
+        self.errors.read_to_end(&mut errors).map_err(io)?;
+        self.errors.set_len(0).map_err(io)?;
+        self.errors.rewind().map_err(io)?;
+        let payload = data.trim_ascii_end().strip_suffix(b"{status0}");
+        data.truncate(checked(payload, &errors)?.len());
+        Ok(data)
+    }
+}
+
+fn checked<T>(output: Option<T>, stderr: &[u8]) -> Result<T, String> {
+    let errors = String::from_utf8_lossy(stderr);
+    if let Some(data) = output {
+        if !errors.lines().any(|line| line.starts_with("Error")) {
+            return Ok(data);
+        }
+    }
+    if errors.trim().is_empty() {
+        return Err("无法读取原元数据，未写入".into());
+    }
+    Err(format!(
+        "ExifTool · {}",
+        errors.trim().chars().take(500).collect::<String>()
+    ))
+}
+
+#[tauri::command]
+pub async fn release_metadata_workers(store: Shared<'_>) -> Result<(), String> {
+    let store = store.inner().clone();
+    worker(move || {
+        store.tags.release_workers();
+        Ok(())
+    })
+    .await
+}
 
 fn unpack() -> std::io::Result<TempDir> {
     let dir = tempfile::Builder::new().prefix("fhv-metadata-").tempdir()?;
@@ -92,36 +190,54 @@ fn parse(data: &[u8]) -> Result<Vec<Tags>, String> {
         .collect())
 }
 
+impl Runtime {
+    fn command(&self) -> Command {
+        let root = self.dir.path();
+        let mut command = Command::new(root.join("exiftool.exe"));
+        command
+            .current_dir(root)
+            .creation_flags(0x08000000)
+            .env_remove("PERL5OPT")
+            .env_remove("PERL5LIB")
+            .env("LC_ALL", "C")
+            .args(["-config", ""])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        command
+    }
+}
+
 impl Tool {
     pub fn close(&self) {
         if let Ok(mut runtime) = self.0.lock() {
             runtime.take();
         }
     }
-    fn run(&self, args: Vec<String>) -> Result<Vec<u8>, String> {
+    fn release_workers(&self) {
+        let writers = self
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|r| std::mem::take(&mut *r.idle.lock().unwrap()));
+        drop(writers);
+    }
+    fn runtime(&self) -> Result<Arc<Runtime>, String> {
         let mut guard = self.0.lock().unwrap();
         if guard.is_none() {
-            *guard = Some(unpack().map_err(io)?)
+            *guard = Some(Arc::new(Runtime {
+                dir: unpack().map_err(io)?,
+                idle: Mutex::default(),
+            }))
         }
-        let root = guard.as_ref().unwrap().path();
-        let mut child = Command::new(root.join("exiftool.exe"))
-            .current_dir(root)
-            .creation_flags(0x08000000)
-            .env_remove("PERL5OPT")
-            .env_remove("PERL5LIB")
-            .env("LC_ALL", "C")
-            .args([
-                "-config",
-                "",
-                "-charset",
-                "filename=UTF8",
-                "-api",
-                "WindowsWideFile=1",
-                "-@",
-                "-",
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+        Ok(guard.as_ref().unwrap().clone())
+    }
+    fn run(&self, args: Vec<String>) -> Result<Vec<u8>, String> {
+        let runtime = self.runtime()?;
+        let mut child = runtime
+            .command()
+            .args(FILE_OPTIONS)
+            .args(["-@", "-"])
             .stderr(Stdio::piped())
             .spawn()
             .map_err(io)?;
@@ -129,14 +245,7 @@ impl Tool {
         let sent = child.stdin.take().unwrap().write_all(input.as_bytes());
         let out = child.wait_with_output().map_err(io)?;
         sent.map_err(io)?;
-        let errors = String::from_utf8_lossy(&out.stderr);
-        if !out.status.success() || errors.lines().any(|line| line.starts_with("Error")) {
-            return Err(format!(
-                "ExifTool · {}",
-                errors.trim().chars().take(500).collect::<String>()
-            ));
-        }
-        Ok(out.stdout)
+        checked(out.status.success().then_some(out.stdout), &out.stderr)
     }
 
     pub fn copy(&self, source: &Path, output: &mut File, ext: &str) -> Result<(), String> {
@@ -230,15 +339,17 @@ impl Tool {
             fs::write(&file, content).map_err(io)?;
             args.push(format!("-{key}<={}", filename(&file)?));
         }
-        args.extend([
-            filename(&work)?,
-            "-execute".into(),
-            "-charset".into(),
-            "filename=UTF8".into(),
-        ]);
-        args.extend(read_args());
+        let runtime = self.runtime()?;
+        let idle = runtime.idle.lock().unwrap().pop();
+        let mut writer = match idle {
+            Some(writer) => writer,
+            None => Writer::start(runtime.command())?,
+        };
         args.push(filename(&work)?);
-        let check = parse(&self.run(args)?)?
+        writer.execute(&args)?;
+        let mut verify = read_args();
+        verify.push(filename(&work)?);
+        let check = parse(&writer.execute(&verify)?)?
             .pop()
             .ok_or("无法读取原元数据，未写入")?;
         for (key, want) in tags {
@@ -247,7 +358,9 @@ impl Tool {
                 return Err(format!("ExifTool · {key}"));
             }
         }
-        stage::contents(&mut File::open(work).map_err(io)?)
+        let bytes = stage::contents(&mut File::open(work).map_err(io)?)?;
+        runtime.idle.lock().unwrap().push(writer);
+        Ok(bytes)
     }
 }
 
@@ -498,7 +611,7 @@ impl Tool {
             Packet::parse(&bytes)?;
         }
         let change = match handle {
-            Some(f) => stage::Change::bytes(&target, f, &bytes)?,
+            Some(f) => stage::Change::bytes(&target, f, bytes)?,
             None => stage::Change::create(&target, bytes)?,
         };
         let (image, side) = if source {
@@ -526,6 +639,46 @@ impl Tool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reuse_and_release_writers_without_mixing_responses() {
+        let tool = Tool::default();
+        let d = tempfile::tempdir().unwrap();
+        let (_, empty) = empty_sidecar(&d.path().join("sample.jpg"), true).unwrap();
+        let runtime = tool.runtime().unwrap();
+        let idle_ids = || {
+            runtime
+                .idle
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|w| w.child.id())
+                .collect::<Vec<_>>()
+        };
+        let write = |title: &str| {
+            let tags = Tags::from([("XMP-dc:Title".into(), title.to_owned())]);
+            let bytes = tool.modify(&empty, "xmp", &tags).unwrap();
+            assert_eq!(
+                Packet::parse(&bytes).unwrap().fields().title.as_deref(),
+                Some(title)
+            );
+        };
+        write("First");
+        let first = idle_ids();
+        assert_eq!(first.len(), 1);
+        write("Second\n{ready1}\n{status0}");
+        assert_eq!(idle_ids(), first);
+        let tags = Tags::from([("XMP-dc:Title".into(), "Bad JPEG".into())]);
+        assert!(tool.modify(b"broken", "jpg", &tags).is_err());
+        assert!(idle_ids().is_empty());
+        std::thread::scope(|scope| {
+            scope.spawn(|| write("甲"));
+            scope.spawn(|| write("乙"));
+        });
+        assert!(!idle_ids().is_empty());
+        tool.release_workers();
+        assert!(idle_ids().is_empty());
+    }
+
     #[test]
     fn sidecar_text_list_and_signed_gps() {
         let tool = Tool::default();

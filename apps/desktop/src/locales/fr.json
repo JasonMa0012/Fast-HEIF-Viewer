@@ -294,7 +294,7 @@
   "{n} 张已选": "Photos sélectionnées · {n}",
   "{n} 项": "Total {n}",
   "{n} 待读": "À lire {n}",
-  "写入中 {n}": "Enregistrement · {n}",
+  "写入中 {done} / {total}": "Enregistrement {done} / {total}",
   "{n} 项待确认": "À vérifier {n}",
   "将用 HIFtoACR 在 {n} 张 HIF 原片旁创建或复用 _ACR.jxl 工作副本。": "HIFtoACR créera ou réutilisera une copie de travail _ACR.jxl à côté de chaque original HIF sélectionné ({n}).",
   "所选照片还有 {n} 张元数据未读完或无法读取，本次未写入": "Métadonnées non lues ou illisibles pour une partie de la sélection ({n}). Aucun enregistrement effectué",

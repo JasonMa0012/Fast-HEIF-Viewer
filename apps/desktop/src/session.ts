@@ -72,7 +72,10 @@ export class Session {
   private priority: number[] = []
   private edits: Edit[] = []
   private sequence = 0
-  private current: Edit | null = null
+  private writing = new Set<Edit>()
+  private completed = 0
+  private verified = 0
+  private usedTool = false
   private active = false
   private undoStack: Edit[][] = []
   private version = new Map<number, number>()
@@ -97,7 +100,10 @@ export class Session {
     resetFrames()
   }
   get pending() {
-    return this.edits.length + (this.current ? 1 : 0)
+    return this.edits.length + this.writing.size
+  }
+  get writeProgress() {
+    return this.pending ? { done: this.completed, total: this.completed + this.pending } : null
   }
   setWriteMode(mode: WriteMode) {
     if (this.mode === mode || this.pending) return
@@ -117,8 +123,7 @@ export class Session {
   }
   private remember() {
     const todo = new Map(this.failures.map((f) => [f.name, f]))
-    for (const item of [this.current, ...this.edits]) {
-      if (!item) continue
+    for (const item of [...this.writing, ...this.edits]) {
       const { name, revision } = this.album.entries[item.id]
       todo.set(name, {
         name,
@@ -389,65 +394,37 @@ export class Session {
     }
     this.remember()
     this.emit()
-    if (!this.active && this.pending) void this.drain()
+    if (!this.active && this.pending) {
+      this.active = true
+      setTimeout(() => this.drain(), 140)
+    } else if (this.writing.size) this.drain()
   }
-  private async drain() {
-    this.active = true
-    await new Promise((r) => setTimeout(r, 140))
-    let count = 0
-    while (this.edits.length) {
-      const job = this.edits.shift()!
-      if (job.undo?.failed) continue
-      this.current = job
-      const { id, rating } = job
-      const { name, revision } = this.album.entries[id]
-      try {
-        if (!revision) throw new Error(t('文件版本未知，已取消保存'))
-        job.wasCleared = this.cleared.get(name) === revision
-        const result = await invoke<ReadSummary>('save_metadata', {
-          album: this.album.id,
-          id,
-          edit: {
-            mode: job.mode,
-            revision,
-            rating,
-            changes: job.undo ? undefined : job.changes,
-            tags: job.tags,
-            sequence: job.sequence,
-            undo: job.undo?.sequence ?? null,
-          },
-        })
-        this.version.set(id, (this.version.get(id) ?? 0) + 1)
-        this.rememberClear(job, result, name)
-        this.receive(result)
-        this.failures = this.failures.filter((f) => f.name !== name)
-        count++
-      } catch (e) {
-        job.failed = true
-        this.edits = this.edits.filter((j) => j.undo !== job)
-        this.failures = this.failures.filter((f) => f.name !== name)
-        this.failures.push({
-          name,
-          mode: job.mode,
-          rating,
-          changes: job.changes,
-          revision,
-          advanced: !!job.tags,
-          undo: !!job.undo,
-          reason: String(e),
-        })
-        try {
-          const [actual] = await invoke<Summary[]>('inspect', { album: this.album.id, ids: [id] })
-          this.receive(actual)
-        } catch {
-          /* leave it in the unresolved queue */
-        }
-      }
-      this.current = null
-      this.remember()
-      this.emit()
+  private drain() {
+    // Both name.xmp and name.ext.xmp may belong to a photo. Only run
+    // disjoint pairs together, including during undo or a failed write's rescan.
+    const keys = (job: Edit) => {
+      const name = this.album.entries[job.id].name.toLowerCase()
+      return [name, name.replace(/\.[^.]*$/, '')]
+    }
+    const busy = new Set([...this.writing].flatMap(keys))
+    const limit = this.album.medium === 'fixed' ? 4 : 2
+    while (this.edits.length && this.writing.size < limit) {
+      const index = this.edits.findIndex((job) => keys(job).every((key) => !busy.has(key)))
+      if (index < 0) break
+      const [job] = this.edits.splice(index, 1)
+      this.writing.add(job)
+      for (const key of keys(job)) busy.add(key)
+      if (job.tags) this.usedTool = true
+      void this.save(job)
+    }
+    if (this.pending) return
+    if (this.usedTool) {
+      this.usedTool = false
+      void invoke('release_metadata_workers').catch(() => {})
     }
     this.active = false
+    const count = this.verified
+    this.completed = this.verified = 0
     for (const done of this.settled.splice(0)) done()
     this.announce(
       this.failures.length
@@ -458,5 +435,56 @@ export class Session {
             ? t('元数据已核验')
             : t('已取消写入'),
     )
+  }
+  private async save(job: Edit) {
+    const { id, rating } = job
+    const { name, revision } = this.album.entries[id]
+    try {
+      if (!revision) throw new Error(t('文件版本未知，已取消保存'))
+      job.wasCleared = this.cleared.get(name) === revision
+      const result = await invoke<ReadSummary>('save_metadata', {
+        album: this.album.id,
+        id,
+        edit: {
+          mode: job.mode,
+          revision,
+          rating,
+          changes: job.undo ? undefined : job.changes,
+          tags: job.tags,
+          sequence: job.sequence,
+          undo: job.undo?.sequence ?? null,
+        },
+      })
+      this.version.set(id, (this.version.get(id) ?? 0) + 1)
+      this.rememberClear(job, result, name)
+      this.receive(result)
+      this.failures = this.failures.filter((f) => f.name !== name)
+      this.verified++
+    } catch (e) {
+      job.failed = true
+      this.edits = this.edits.filter((j) => j.undo !== job)
+      this.failures = this.failures.filter((f) => f.name !== name)
+      this.failures.push({
+        name,
+        mode: job.mode,
+        rating,
+        changes: job.changes,
+        revision,
+        advanced: !!job.tags,
+        undo: !!job.undo,
+        reason: String(e),
+      })
+      try {
+        const [actual] = await invoke<Summary[]>('inspect', { album: this.album.id, ids: [id] })
+        this.receive(actual)
+      } catch {
+        /* leave it in the unresolved queue */
+      }
+    }
+    this.writing.delete(job)
+    this.completed++
+    this.remember()
+    this.emit()
+    this.drain()
   }
 }

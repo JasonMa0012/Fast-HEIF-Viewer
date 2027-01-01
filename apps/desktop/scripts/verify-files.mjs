@@ -251,11 +251,22 @@ try {
     for (const [i, n] of ['02.HIF', '02b.HIF'].entries())
       assert.deepEqual(await readFile(file(n)), originals[i])
   }
+  const writeBoth = async () => {
+    await click('.tag-editor .primary')
+    await wait(`(()=>{
+      const bar = document.querySelector('footer [data-action=writing] progress')
+      if (!bar || bar.max !== 2 || !bar.getBoundingClientRect().width) return false
+      const label = '写入中 ' + bar.value + ' / 2'
+      return bar.getAttribute('aria-label') === label && bar.parentElement.textContent === label
+        && bar.value + Number(document.querySelector('main').dataset.pending) === 2
+    })()`)
+    await settled()
+    assert.equal(await e('!!document.querySelector("[data-action=writing]")'), false)
+  }
   await both('metadata')
   await click('[data-tag="XMP-dc:Title"] textarea')
   await command('Input.insertText', { text: '批量测试' })
-  await click('.tag-editor .primary')
-  await settled()
+  await writeBoth()
   for (const n of ['02.HIF', '02b.HIF']) assert.ok((await readFile(file(n))).includes('批量测试'))
   await undoBoth()
   // Read back both the EXIF hemisphere flags and signed XMP coordinates from disk.
@@ -399,8 +410,7 @@ try {
       ['31.0000000, 121.0000000', '32.0000000, 122.0000000'],
     )
     await shot('gps-' + suffix)
-    await click('.tag-editor .primary')
-    await settled()
+    await writeBoth()
     await checkGps('02.HIF', 31, 121)
     await checkGps('02b.HIF', 32, 122)
     await undoBoth()

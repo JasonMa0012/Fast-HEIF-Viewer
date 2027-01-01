@@ -39,6 +39,8 @@ Hover over the active **Canon V.A** badge for an explanation of tone mapping. Th
 
 Right-click the selection and choose **Edit metadata** to search writable EXIF, IPTC and XMP fields. Only checked fields change. **Import GPS data** accepts either coordinate order, optional offline GCJ-02 conversion, or a CSV/GPX track interpolated at capture time. Review the WGS-84 results before writing. Both tools support HEIF, JPEG and PNG originals or XMP sidecars. **Move to** and **Copy to** include `_Selected` and `_Rejected`.
 
+GPS imports and other metadata edits run in parallel across independent photos. The bottom bar shows progress and a processed count in both the grid and full screen. Check any failed writes separately in the status bar.
+
 Back up originals before bulk edits. Switching targets clears the metadata undo history. Ctrl+Z undoes a metadata batch, including GPS. File transfers and **Import XMP into original** are excluded. See [metadata rules](docs/metadata.md) and the [user guide](docs/使用说明.md) in Chinese.
 
 ## Convert images

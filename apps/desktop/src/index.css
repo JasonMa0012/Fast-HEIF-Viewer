@@ -639,6 +639,28 @@ footer .status-name {
   display: block;
   max-width: 200px;
 }
+.write-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.write-progress progress {
+  appearance: none;
+  width: clamp(64px, 9vw, 138px);
+  height: 6px;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.write-progress progress::-webkit-progress-bar {
+  background: var(--stroke);
+}
+.write-progress progress::-webkit-progress-value {
+  background: var(--pink);
+  border-radius: 3px;
+}
 footer svg {
   width: 14px;
   height: 14px;

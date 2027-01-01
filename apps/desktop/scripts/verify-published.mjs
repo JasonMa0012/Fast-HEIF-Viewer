@@ -1,12 +1,11 @@
 // Opt in after publishing. Never replace the build in out/FastHeifViewer.
 // Start a disposable 0.0.0 client and exercise real Windows downloads and relaunch.
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { launch, recycleFixture } from './cdp.mjs'
+import { launch, recycleFixture, windowProbe } from './cdp.mjs'
 import { bitmap } from '../../../tests/fixtures.mjs'
 
 const out = fileURLToPath(new URL('../../../out/', import.meta.url))
@@ -57,26 +56,23 @@ try {
   }
   // Only close the relaunched copy in this unique folder, never another viewer.
   const probe = [
-    "$ErrorActionPreference = 'Stop'",
     '$end = (Get-Date).AddSeconds(50)',
     'do {',
     '  Start-Sleep -Milliseconds 400',
-    '  $p = Get-Process -Name FastHeifViewer -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:FHV_TEST_EXE -and $_.Id -ne $env:FHV_OLD_PID } | Select-Object -First 1',
-    '  if ($p -and $p.MainWindowHandle -and $p.Responding) {',
+    '  $p = Get-Process -Name FastHeifViewer -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:FHV_TEST_EXE -and $_.Id -ne $env:FHV_TEST_PID } | Select-Object -First 1',
+    '  if (!$p) { continue }',
+    '  $window = $desktop.Find($p.Id)',
+    '  if ($window -ne [IntPtr]::Zero -and [TestWindow]::Responding($window)) {',
     '    Start-Sleep -Seconds 3',
     '    $version = $p.MainModule.FileVersionInfo.ProductVersion',
-    '    if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000)) { throw "Test copy did not close" }',
+    '    if (![TestWindow]::Close($window, $p.Id) -or !$p.WaitForExit(10000)) { throw "Test copy did not close" }',
     '    Write-Output $version',
     '    exit 0',
     '  }',
     '} while ((Get-Date) -lt $end)',
     'throw "No healthy replacement process"',
   ].join('\n')
-  const restarted = execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', probe], {
-    windowsHide: true,
-    encoding: 'utf8',
-    env: { ...process.env, FHV_TEST_EXE: exe, FHV_OLD_PID: String(client.pid) },
-  }).trim()
+  const restarted = windowProbe(client, probe, { FHV_TEST_EXE: exe })
   assert.equal(restarted, version)
   assert.ok(!(await readdir(root)).some((file) => file.startsWith('.fhv-update-')))
   assert.deepEqual(await readFile(photo), original)

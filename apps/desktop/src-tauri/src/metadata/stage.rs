@@ -160,8 +160,8 @@ impl Change {
         saved.map_err(io)?;
         Ok(staged)
     }
-    pub fn bytes(path: &Path, input: &File, bytes: &[u8]) -> Result<Self, String> {
-        let staged = Self::prepare(path, Some(input), bytes.to_vec())?;
+    pub fn bytes(path: &Path, input: &File, bytes: Vec<u8>) -> Result<Self, String> {
+        let staged = Self::prepare(path, Some(input), bytes)?;
         staged.verify(&staged.tmp, None)?;
         Ok(staged)
     }

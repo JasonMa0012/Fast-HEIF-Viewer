@@ -1,6 +1,6 @@
 [package]
 name = "fast-heif-viewer"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 license = "MIT"
 description = "Windows photo culling and HDR preview"

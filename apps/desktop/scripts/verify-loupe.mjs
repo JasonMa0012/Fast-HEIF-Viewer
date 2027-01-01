@@ -108,11 +108,19 @@ try {
   console.log(
     'PASS first wheel prompt, fitted/100% state, image moves during drag, one native patch after release',
   )
+  await e(`new MutationObserver((_, observer) => {
+    const bar = document.querySelector('.loupe-status [data-action=writing] progress')
+    if (!bar) return
+    window.loupeWriteProgress = [bar.value, bar.max, bar.getBoundingClientRect().width > 0]
+    observer.disconnect()
+  }).observe(document.querySelector('.loupe-status'), {childList:true, subtree:true})`)
   await click('.loupe [data-label=Green]')
   await wait(
     q('.loupe [data-label=Green]') +
       '.ariaPressed==="true" && document.querySelector("main").dataset.pending==="0"',
   )
+  assert.deepEqual(await e('window.loupeWriteProgress'), [0, 1, true])
+  assert.equal(await e('!!document.querySelector(".loupe-status progress")'), false)
   await view.screenshot(path.join(out, 'ui-tests/loupe-controls.png'))
   await space()
   await wait(ready + ' && !document.querySelector(".loupe")')

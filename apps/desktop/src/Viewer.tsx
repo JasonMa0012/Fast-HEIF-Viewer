@@ -421,6 +421,16 @@ export function Grid({
   )
 }
 
+export function WriteProgress({ done, total }: NonNullable<Session['writeProgress']>) {
+  const label = t('写入中 {done} / {total}', { done, total })
+  return (
+    <span className="write-progress" data-action="writing">
+      <progress aria-label={label} value={done} max={total} />
+      {label}
+    </span>
+  )
+}
+
 type LoupeProps = Base & {
   tone: LoupeTone
   recognized: boolean
@@ -429,7 +439,7 @@ type LoupeProps = Base & {
   label: (name: string) => void
   editable: boolean
   active?: Applied
-  pending: number
+  progress: Session['writeProgress']
   failed: number
   errors: () => void
   change: (dir: number) => void
@@ -446,7 +456,7 @@ export function Loupe({
   setWheel,
   label,
   editable,
-  pending,
+  progress,
   failed,
   errors,
   album,
@@ -532,7 +542,7 @@ export function Loupe({
           <ColorLabels value={photo.label} label={label} disabled={!editable} />
         </div>
         <div className="loupe-status">
-          {!!pending && <span>{t('写入中 {n}', { n: pending })}</span>}
+          {progress && <WriteProgress {...progress} />}
           {!!failed && (
             <button className="warning" onClick={errors}>
               {t('{n} 项待确认', { n: failed })}

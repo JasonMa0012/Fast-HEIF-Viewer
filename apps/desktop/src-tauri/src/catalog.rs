@@ -501,6 +501,15 @@ impl Store {
             return Ok(scan.summary(id));
         }
         let xmp = scan.attr.as_ref().and_then(|i| i.xmp);
+        // Advanced edits already probe the replaced file during verification.
+        // Publish those attributes only if the entire commit succeeds.
+        let mut verified = None;
+        let probe = || {
+            let attr = self.engines.probe(&p.path, &a.plugins)?;
+            let region = attr.xmp;
+            verified = Some(attr);
+            Ok(region)
+        };
         // Keep independent embedded and sidecar states on the native side.
         // A webview only names the operation and may not supply new byte ranges.
         let mut history = p.history.lock().unwrap();
@@ -521,7 +530,7 @@ impl Store {
                             expected,
                             *mode,
                             metadata::advanced::Operation::Undo(backup),
-                            || self.engines.probe(&p.path, &a.plugins).map(|i| i.xmp),
+                            probe,
                         )?
                         .0
                 }
@@ -536,7 +545,7 @@ impl Store {
                     expected,
                     edit.mode,
                     metadata::advanced::Operation::Set(tags),
-                    || self.engines.probe(&p.path, &a.plugins).map(|i| i.xmp),
+                    probe,
                 )?;
                 (record, Restore::Tags(backup.expect("new edit")))
             } else {
@@ -560,7 +569,7 @@ impl Store {
         if edit.mode == metadata::WriteMode::Original && expected.revision() != record.revision() {
             p.changed.store(true, Ordering::Release);
             // Generic property handlers can reorganize the file even when pixels stay untouched.
-            scan.attr = self.engines.probe(&p.path, &a.plugins).ok();
+            scan.attr = verified.or_else(|| self.engines.probe(&p.path, &a.plugins).ok());
         }
         scan.record = Some(record);
         scan.error = None;

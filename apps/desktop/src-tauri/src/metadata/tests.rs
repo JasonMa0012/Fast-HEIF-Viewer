@@ -236,7 +236,8 @@ fn transaction_rollback_covers_both_files_and_preserves_external_edits() {
     for path in [&a, &b] {
         fs::write(path, b"old").unwrap();
     }
-    let stage_one = |p: &Path| stage::Change::bytes(p, &open(p, true).unwrap(), b"new").unwrap();
+    let stage_one =
+        |p: &Path| stage::Change::bytes(p, &open(p, true).unwrap(), b"new".to_vec()).unwrap();
     let r = stage::commit(Some(stage_one(&a)), Some(stage_one(&b)), || {
         assert_eq!(fs::read(&a).unwrap(), b"new");
         assert_eq!(fs::read(&b).unwrap(), b"new");

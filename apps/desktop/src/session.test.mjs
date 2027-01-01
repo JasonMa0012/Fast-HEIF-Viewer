@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 
 // Resolve Vite's extensionless imports in Node and avoid loading import.meta.glob.
 const hooks = registerHooks({
@@ -25,6 +26,7 @@ function fixture(summary) {
   globalThis.window = {
     __TAURI_INTERNALS__: {
       invoke(command, { edit }) {
+        if (command === 'release_metadata_workers') return
         if (command === 'inspect') return [{ ...summary }]
         if (command !== 'save_metadata') throw new Error(command)
         writes.push(edit)
@@ -42,6 +44,128 @@ function fixture(summary) {
   }
   return { writes, open, saved }
 }
+
+// Resolve native writes individually so ordering and limits don't depend on timers or disk speed.
+function controlledWrites(names, medium = 'fixed') {
+  const { saved } = fixture({})
+  const entries = names.map((name) => ({ name, revision: 'initial', image: true, rating: 0 }))
+  const s = new Session(
+    { id: 1, root: 'test', medium, entries },
+    () => {},
+    () => {},
+  )
+  const started = Promise.withResolvers()
+  const calls = []
+  const releases = []
+  window.__TAURI_INTERNALS__.invoke = (command, { id, edit, ids }) => {
+    if (command === 'release_metadata_workers') return releases.push(s.pending)
+    if (command === 'inspect') return [{ id: ids[0], revision: 'initial', rating: 0 }]
+    assert.equal(command, 'save_metadata')
+    const { promise, resolve, reject } = Promise.withResolvers()
+    calls.push({ id, edit, resolve, reject })
+    started.resolve()
+    return promise
+  }
+  const finish = async (index, failed = false) => {
+    const { id, edit, resolve, reject } = calls[index]
+    if (failed) reject(new Error('denied'))
+    else resolve({ id, revision: 'r' + index, rating: edit.rating ?? 0 })
+    await setImmediate()
+  }
+  const journal = () => JSON.parse(saved.get('fhv.unfinished.test') ?? '[]')
+  return { s, started: started.promise, calls, finish, journal, releases }
+}
+
+test('GPS runs in bounded parallel slots, refills out of order and waits for the last write', async () => {
+  const names = Array.from({ length: 6 }, (_, id) => id + '.HIF')
+  const { s, started, calls, finish, journal, releases } = controlledWrites(names)
+  s.editTags(new Map(names.map((_, id) => [id, { 'GPS:GPSLatitude': String(id + 10) }])))
+  assert.deepEqual(s.writeProgress, { done: 0, total: 6 })
+  let settled = false
+  const saved = s.whenSaved().then(() => {
+    settled = true
+  })
+  await started
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    [0, 1, 2, 3],
+  )
+  await finish(2)
+  assert.equal(calls[4].id, 4)
+  assert.deepEqual(s.writeProgress, { done: 1, total: 6 })
+  assert.deepEqual(
+    journal()
+      .map((x) => x.name)
+      .sort(),
+    names.filter((_, id) => id !== 2),
+  )
+  assert.doesNotMatch(JSON.stringify(journal()), /GPSLatitude/)
+  await finish(4, true)
+  assert.equal(calls[5].id, 5)
+  for (const i of [1, 3, 5]) await finish(i)
+  assert.equal(settled, false)
+  assert.deepEqual(s.writeProgress, { done: 5, total: 6 })
+  assert.deepEqual(releases, [])
+  await finish(0)
+  await saved
+  assert.deepEqual(releases, [0])
+  assert.equal(s.writeProgress, null)
+  assert.deepEqual(
+    journal().map((x) => x.name),
+    ['4.HIF'],
+  )
+  assert.equal(s.failures[0].advanced, true)
+})
+
+test('Quick edits serialize overlapping XMP names and take the revision at dispatch', async () => {
+  const { s, started, calls, finish } = controlledWrites(['A.JPG', 'a.raw', 'a.jpg.png', 'b.HIF'], 'network')
+  s.rate([0, 1, 2, 3], 3)
+  await started
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    [0, 3],
+  )
+  s.change([0], { label: 'Blue' })
+  await finish(1)
+  assert.equal(calls.length, 2)
+  await finish(0)
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    [0, 3, 1, 2],
+  )
+  assert.equal(s.album.entries[0].label, 'Blue')
+  await finish(2)
+  assert.equal(calls.length, 4)
+  await finish(3)
+  assert.equal(calls[4].edit.revision, 'r0')
+  assert.deepEqual(calls[4].edit.changes, { label: 'Blue' })
+  await finish(4)
+  await s.whenSaved()
+  assert.equal(s.pending, 0)
+})
+
+test('Undo during a batch cancels queued items and only restores successful writes', async () => {
+  const { s, started, calls, finish, journal } = controlledWrites(['a.jpg', 'b.jpg', 'c.jpg'], 'removable')
+  s.editTags(new Map([0, 1, 2].map((id) => [id, { 'XMP-dc:Title': 'private' }])))
+  await started
+  assert.equal(calls.length, 2)
+  s.undo()
+  assert.deepEqual(s.writeProgress, { done: 0, total: 4 })
+  assert.doesNotMatch(JSON.stringify(journal()), /private|c\.jpg/)
+  await finish(1)
+  assert.equal(calls[2].id, 1)
+  assert.equal(calls[2].edit.undo, calls[1].edit.sequence)
+  assert.equal(calls[2].edit.revision, 'r1')
+  await finish(0, true)
+  assert.deepEqual(s.writeProgress, { done: 2, total: 3 })
+  await finish(2)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(
+    journal().map((x) => x.name),
+    ['a.jpg'],
+  )
+  assert.equal(s.pending, 0)
+})
 
 test('Switching targets, existing values and canceled rapid ratings cause no writes', async () => {
   const { open, writes } = fixture({

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { launch, recycleFixture, useChineseControls } from './cdp.mjs'
+import { launch, recycleFixture, useChineseControls, windowProbe } from './cdp.mjs'
 import { writeAlbum } from '../../../tests/fixtures.mjs'
 
 const out = fileURLToPath(new URL('../../../out/', import.meta.url))
@@ -54,7 +54,6 @@ try {
     ['/nologo', '/target:winexe', '/out:' + helpers, source],
     { windowsHide: true },
   )
-  const launchAt = performance.now()
   view = await launch(exe, [dir], { FHV_ARGV: record, HIFTOACR_PATH: helpers })
   await useChineseControls(view)
   const { evaluate: e, command: c, until: u } = view
@@ -109,10 +108,28 @@ try {
   const allReady =
     '[...document.querySelectorAll(".tile .picture")].every(el=>el.dataset.state==="ready")&&document.querySelectorAll(".tile canvas").length>1'
   await wait('!!document.querySelector(".tile canvas")')
-  report('launch to first canvas, ms', Math.round(performance.now() - launchAt))
+  report('launch to first canvas, ms', Date.now() - view.launchedAt)
   await wait('document.querySelector("main").dataset.unread==="0" && ' + allReady)
   assert.equal(await e('document.querySelector(".titlebar").offsetHeight'), 34)
   assert.equal(await e('document.querySelectorAll(".titlebar .button, .split-button").length'), 0)
+  // With high display scaling even the initial window can fill the screen.
+  // Leave room to test actual maximizing/restoring, without changing the system DPI.
+  const fit = await e(`innerWidth >= screen.availWidth - 10
+    ? [Math.floor(screen.availWidth * devicePixelRatio * .94), Math.floor(screen.availHeight * devicePixelRatio * .94)]
+    : null`)
+  windowProbe(
+    view,
+    `
+    $window = $desktop.Find($env:FHV_TEST_PID)
+    if ($window -eq [IntPtr]::Zero) { throw 'Viewer missing from test desktop' }
+    if ($env:FHV_TEST_DESKTOP -and [TestWindow]::new('').Find($env:FHV_TEST_PID) -ne [IntPtr]::Zero) {
+      throw 'Viewer appeared on the interactive desktop'
+    }
+    if ($env:FHV_FIT_WIDTH) { [TestWindow]::Resize($window, $env:FHV_FIT_WIDTH, $env:FHV_FIT_HEIGHT) }
+  `,
+    { FHV_FIT_WIDTH: fit?.[0], FHV_FIT_HEIGHT: fit?.[1] },
+  )
+  if (fit) await wait('innerWidth < screen.availWidth - 10 && ' + allReady)
   const [width, height] = await e('[innerWidth,innerHeight]')
   await click('.titlebar .drag', { clicks: 2 })
   await wait('!!document.querySelector(".system-buttons [title=还原]") && innerWidth>' + width)

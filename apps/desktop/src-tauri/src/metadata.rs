@@ -678,7 +678,7 @@ fn save(
                 return Err("修改后旁车超过 4 MiB".into());
             }
             if updated != s.xmp.data {
-                Some(stage::Change::bytes(&s.path, &s.file, &updated)?)
+                Some(stage::Change::bytes(&s.path, &s.file, updated)?)
             } else {
                 None
             }

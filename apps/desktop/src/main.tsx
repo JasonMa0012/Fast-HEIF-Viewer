@@ -46,7 +46,7 @@ import {
   type Quality,
   type Filter,
 } from './model'
-import { Grid, Loupe } from './Viewer'
+import { Grid, Loupe, WriteProgress } from './Viewer'
 import { gridHeightRange, type WheelMode } from './zoom'
 import { AssistStatus, type Applied } from './Picture'
 import { gpsText, type Coordinates } from './metadataFields'
@@ -195,6 +195,7 @@ function App() {
   const photo = photos?.[focus],
     session = ref.current
   const pending = session?.pending ?? 0
+  const progress = session?.writeProgress
   const failed = session?.failures.length ?? 0
   const editable = !!selected.length && selected.every((id) => photos?.[id]?.image) && !busy
   const canEmbed =
@@ -772,12 +773,7 @@ function App() {
           <span>{t('就绪')}</span>
         )}
         <span className="spacer" />
-        {!!pending && (
-          <span data-action="writing">
-            <LoaderCircle className="spinning" />
-            {t('写入中 {n}', { n: pending })}
-          </span>
-        )}
+        {!loupe && progress && <WriteProgress {...progress} />}
         {!!failed && (
           <button className="warning" data-action="failures" onClick={() => showErrors(true)}>
             <AlertTriangle />
@@ -835,7 +831,7 @@ function App() {
           change={step}
           photo={photo}
           rate={rate}
-          pending={pending}
+          progress={progress ?? null}
           failed={failed}
           errors={() => showErrors(true)}
           exit={() => view(false)}
